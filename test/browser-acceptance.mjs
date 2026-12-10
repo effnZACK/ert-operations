@@ -134,23 +134,8 @@ try {
   await phone.evaluate(() => navigator.serviceWorker.ready.then(() => true))
   await phone.getByRole('button',{name:'Open synthetic workspace'}).click()
   const boat = phone.locator('.vessel-row').filter({has:phone.getByRole('heading',{name:'Northstar'})})
-  await boat.getByText('Upcoming',{exact:true}).first().waitFor()
-  await boat.getByRole('button',{name:'Suggest Crew B Dates',exact:true}).click()
-  await phone.getByLabel('Start Date').fill('2027-02-10')
-  await phone.getByLabel('End Date').fill('2027-02-12')
-  await geometry(phone)
-  await capture(phone,'04-instructor-proposal-mobile')
-  await instructor.setOffline(true)
-  await phone.getByRole('button',{name:'Submit for Approval'}).click()
-  await phone.getByText('Crew B suggestion saved on this device for sync.').waitFor()
-  await instructor.setOffline(false)
-  await phone.getByText('Awaiting owner approval · 2027-02-10 to 2027-02-12').waitFor()
-  await owner.getByRole('button',{name:'Schedule & Approvals',exact:true}).click()
-  await owner.getByRole('button',{name:'Northstar · 2027-02-10 to 2027-02-12'}).click()
-  await geometry(owner)
-  await capture(owner,'05-owner-approval-desktop')
-  await owner.getByRole('button',{name:'Approve Suggested Dates'}).click()
-  await owner.getByText('2027-02-10 to 2027-02-12 · Pending').waitFor()
+  await boat.getByText('Unavailable',{exact:true}).waitFor()
+  assert.equal(await boat.getByText('Crew B',{exact:true}).count(),0)
   now = '2027-01-10T18:00:00Z'
   await phone.reload()
   await boat.getByText('Available',{exact:true}).waitFor()
@@ -180,6 +165,26 @@ try {
   await phone.getByRole('button',{name:'Mark complete'}).click()
   await boat.getByText('Complete',{exact:true}).waitFor()
   assert.equal((await (await instructor.request.get(jobUrl)).json()).status,'completed')
+  await boat.getByRole('button',{name:'Suggest Crew B Dates',exact:true}).click()
+  await phone.getByLabel('Start Date').fill('2027-02-10')
+  await phone.getByLabel('End Date').fill('2027-02-12')
+  await geometry(phone)
+  await capture(phone,'04-instructor-proposal-mobile')
+  await instructor.setOffline(true)
+  await boat.getByText('Crew B',{exact:true}).waitFor({state:'hidden'})
+  assert.equal(await phone.getByRole('button',{name:'Submit for Approval'}).count(),0)
+  await instructor.setOffline(false)
+  await boat.getByRole('button',{name:'Suggest Crew B Dates',exact:true}).click()
+  await phone.getByLabel('Start Date').fill('2027-02-10')
+  await phone.getByLabel('End Date').fill('2027-02-12')
+  await phone.getByRole('button',{name:'Submit for Approval'}).click()
+  await phone.getByText('Awaiting owner approval · 2027-02-10 to 2027-02-12').waitFor()
+  await owner.getByRole('button',{name:'Schedule & Approvals',exact:true}).click()
+  await owner.getByRole('button',{name:'Northstar · 2027-02-10 to 2027-02-12'}).click()
+  await geometry(owner)
+  await capture(owner,'05-owner-approval-desktop')
+  await owner.getByRole('button',{name:'Approve Suggested Dates'}).click()
+  await owner.getByText('2027-02-10 to 2027-02-12 · Pending').waitFor()
   const planning = await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
   let profile = 'fixture-owner-a'
   let shared = false
@@ -204,9 +209,9 @@ try {
       '/api/v1/scheduling/season':[],
       '/api/v1/owner/scheduling':{year:2027,activeYear:2027,writable:false,planningProfile:profile,sharedDrafts:shared,
         vessels:[{vesselId:'fixture-1',vessel:'Northstar'}],cycles:[],
-        publicationReview:{year:2027,vesselCount:1,historyRows:2,counts:{missing:2,existing:0,
+        publicationReview:{year:2027,vesselCount:1,historyRows:2,counts:{roster_ready:1,awaiting_crew_a:1,missing:0,existing:0,
           protected:0,duplicate:0,fleet_review:0,source_review:0},sourceWarnings:{},
-          rows:[{vessel:'Northstar',slots:[{crew:'A',status:'missing'},{crew:'B',status:'missing'}]}]}}
+          rows:[{vessel:'Northstar',slots:[{crew:'A',status:'roster_ready'},{crew:'B',status:'awaiting_crew_a'}]}]}}
     }
     assert.equal(route.request().method(),'GET')
     assert.ok(Object.hasOwn(fixtures,path),path)
@@ -216,7 +221,7 @@ try {
   await planning.getByRole('heading',{name:'2027 planning draft'}).waitFor()
   await planning.getByText('SharePoint Record Check',{exact:true}).click()
   await planning.getByText('2027 · 1 vessels · 2 earlier rotations retained',{exact:true}).waitFor()
-  await planning.getByText('Northstar · Crew A: Missing record · Crew B: Missing record',{exact:true}).waitFor()
+  await planning.getByText('Northstar · Crew A: Roster eligible · Crew B: Awaiting Crew A completion',{exact:true}).waitFor()
   await geometry(planning)
   await capture(planning,'06-read-only-record-check-mobile')
   await planning.getByLabel('Crew A start').fill('2027-03-01')

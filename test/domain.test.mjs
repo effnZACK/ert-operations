@@ -288,7 +288,7 @@ test('rotation follow-up uses current-year records and closes completed cycles',
   const cycles = [{vesselId:'b',year:2026,cohort:'B',status:'tentative',request:{status:'awaiting_reply'}},
     {vesselId:'c',year:2026,cohort:'B',status:'confirmed'}]
   assert.deepEqual(rotationFollowUps(vessels,jobs,cycles,date).map(row=>[row.vesselId,row.cohort,row.reason,row.requestStatus]),
-    [['b','A','outdated',null],['b','B','unconfirmed','awaiting_reply'],['c','A','source_review',null],['a','A','missing_cycle',null]])
+    [['b','A','outdated',null],['c','A','source_review',null]])
   const projection = yearProjection(jobs,date)
   assert.equal(projection[0].historical,true)
   assert.equal(projection[3].upcoming,true)
@@ -450,12 +450,13 @@ test('2027 cycles use inclusive dates and instructor suggestions require owner a
     const prep = '2026-12-10'
     const vessel = {vesselId:'vessel-1',vessel:'Northstar',fleetId:'demo-north'}
     const board = date => seasonSchedule([vessel],store.list(),instructor,2027,date,true)
+    let actionDay = prep
     const cycle = (actor,cohort,action,version,data = {}) => store.annual.command(actor,{
       vesselId:vessel.vesselId,year:2027,cohort,action,version,data,operationId:randomUUID()
-    },prep,2027)
+    },actionDay,2027)
     const crewA = {startsOn:'2027-01-10',endsOn:'2027-01-12'}
     const crewB = {startsOn:'2027-02-10',endsOn:'2027-02-12'}
-    assert.deepEqual(board(prep).map(row=>row.availability),['unavailable','unavailable'])
+    assert.deepEqual(board(prep).map(row=>row.availability),['available'])
     assert.throws(()=>cycle(instructor,'B','suggest_crew_b',0,crewB),{status:404})
     assert.throws(()=>cycle(owner,'A','confirm_dates',0,{...crewA,startsOn:'2026-12-10'}),{status:422})
     cycle(owner,'A','assign',0,{instructorId:instructor.id})
@@ -464,7 +465,17 @@ test('2027 cycles use inclusive dates and instructor suggestions require owner a
     assert.equal(board('2027-01-10')[0].availability,'available')
     assert.equal(board('2027-01-12')[0].availability,'available')
     assert.equal(board('2027-01-13')[0].availability,'unavailable')
-    assert.equal(board(prep)[1].canSuggest,true)
+    const aJob = board('2027-01-10')[0].jobId
+    const aCommand = (action,data) => store.command(instructor,command(action,data,
+      store.list().find(job=>job.id === aJob).version,aJob),'2027-01-10',2027)
+    assert.equal(board(prep)[1],undefined)
+    assert.throws(()=>store.annual.suggestion(instructor,vessel.vesselId,2027),{status:404})
+    aCommand('start',{})
+    assert.throws(()=>cycle(instructor,'B','suggest_crew_b',0,crewB),{status:404})
+    aCommand('complete',{confirmed:true})
+    assert.equal(board('2027-01-09')[1],undefined)
+    actionDay = '2027-01-10'
+    assert.equal(board('2027-01-10')[1].canSuggest,true)
     assert.throws(()=>cycle(actors['demo-other'],'B','suggest_crew_b',0,crewB),{status:404})
     assert.throws(()=>cycle(instructor,'A','suggest_crew_b',2,crewB),{status:403})
     cycle(instructor,'B','suggest_crew_b',0,crewB)
@@ -491,10 +502,10 @@ test('2027 cycles use inclusive dates and instructor suggestions require owner a
     assert.equal(board('2027-02-11')[1].availability,'pending')
     apply('complete',{confirmed:true})
     assert.equal(board('2027-02-11')[1].availability,'completed')
-    assert.equal(board('2027-02-13')[1].availability,'unavailable')
+    assert.equal(board('2027-02-13')[1].windowStatus,'unavailable')
     assert.equal(board('2027-02-11')[1].canSuggest,false)
     assert.throws(()=>apply('mark_pending',{}),{status:409})
-    assert.equal(store.annual.archive(2027).completions[0].attendance[0].attendees,5)
+    assert.equal(store.annual.archive(2027).completions.find(row=>row.crew === 'B Crew').attendance[0].attendees,5)
     assert.equal(store.annual.archive(2026).completions.length,1)
   } finally { store.close() }
 })
@@ -549,9 +560,9 @@ test('2027 publication review preserves history and separates missing and blocke
   assert.equal(report.historyRows,1)
   assert.equal(report.unknownYearRows,1)
   assert.equal(report.unmatchedYearRows,1)
-  assert.deepEqual(report.counts,{missing:1,existing:1,protected:1,duplicate:1,fleet_review:2,source_review:2})
+  assert.deepEqual(report.counts,{roster_ready:1,awaiting_crew_a:0,missing:0,existing:1,protected:1,duplicate:1,fleet_review:2,source_review:2})
   assert.deepEqual(report.sourceWarnings,{invalidWindows:1})
-  assert.deepEqual(report.rows[0].slots,[{crew:'A',status:'missing'},{crew:'B',status:'protected'}])
+  assert.deepEqual(report.rows[0].slots,[{crew:'A',status:'roster_ready'},{crew:'B',status:'protected'}])
   assert.ok(!JSON.stringify(report).includes('fixture-instructor'))
   assert.deepEqual(input,original)
 })

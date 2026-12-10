@@ -1,9 +1,9 @@
-import {crewCode} from './annual.mjs'
+import {crewCode,crewAComplete} from './domain.mjs'
 
 const crews = ['A','B']
-const statuses = ['missing','existing','protected','duplicate','fleet_review','source_review']
+const statuses = ['roster_ready','awaiting_crew_a','missing','existing','protected','duplicate','fleet_review','source_review']
 
-export function rotationPublicationReview({vessels,jobs,issues = {}},year) {
+export function rotationPublicationReview({vessels,jobs,issues = {}},year,today) {
   const roster = new Set(vessels.map(vessel=>vessel.vesselId))
   const bySlot = new Map()
   let unmatchedYearRows = 0
@@ -35,7 +35,8 @@ export function rotationPublicationReview({vessels,jobs,issues = {}},year) {
       let status = 'existing'
       if (matches.length > 1) status = 'duplicate'
       else if (!fleetId) status = 'fleet_review'
-      else if (!job) status = 'missing'
+      else if (!job) status = crew === 'A' ? 'roster_ready' :
+        crewAComplete({vesselId,fleetId},year,jobs,today) ? 'missing' : 'awaiting_crew_a'
       else if (job.status === 'needs_review' || crossYear) status = 'source_review'
       else if (['completed','in_progress'].includes(job.status)) status = 'protected'
       counts[status]++

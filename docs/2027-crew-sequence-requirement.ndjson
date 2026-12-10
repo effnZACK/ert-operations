@@ -1,0 +1,2 @@
+{"id":"ERT-2027-11","extends":"ERT-2027-02","requirement":"Make active roster vessels eligible for undated Crew A within scope, use agreed current-year dates when recorded, and create one training job on first claim or assignment without creating blank SharePoint rows."}
+{"id":"ERT-2027-12","extends":"ERT-2027-04","requirement":"Hide Crew B from instructors until verified Crew A completion for the same vessel, fleet and year. Enforce the prerequisite for direct access, submissions and stale offline views, with explicit owner lock status."}

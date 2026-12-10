@@ -54,3 +54,14 @@ assert.equal(createHash('sha256').update(publicationRequirement).digest('hex'), 
 const publicationRow = JSON.parse(publicationRequirement.toString())
 assert.ok(known.has(publicationRow.extends) && !known.has(publicationRow.id))
 console.log('2027 SharePoint publication review requirement verified.')
+
+known.add(publicationRow.id)
+const sequenceRequirements = readFileSync(new URL('../docs/2027-crew-sequence-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(sequenceRequirements).digest('hex'), 'ee959c21db5edd5aa8a8527538f2d6a58fba0626c635f2abdcef04106cffcc3f')
+const sequenceRows = sequenceRequirements.toString().trim().split('\n').map(row=>JSON.parse(row))
+assert.equal(sequenceRows.length,2)
+for (const row of sequenceRows) {
+  assert.ok(known.has(row.extends) && !known.has(row.id))
+  known.add(row.id)
+}
+console.log('2027 crew sequence requirements verified.')

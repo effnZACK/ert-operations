@@ -2,14 +2,14 @@ import http from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {createHash, timingSafeEqual} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
-import {actors, syntheticStore} from './synthetic.mjs'
-import {Fault, publicJob, visible} from './domain.mjs'
+import {actors, syntheticStore, syntheticRoster} from './synthetic.mjs'
+import {Fault, publicJob, visible, crewAComplete} from './domain.mjs'
 import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
 import {categories, locations} from './equipment.mjs'
 import {createArchiveDelivery} from './archive-delivery.mjs'
 import {annualPdf} from './archive.mjs'
-import {crewCode,rotationFollowUps,seasonSchedule,yearProjection} from './annual.mjs'
+import {crewCode,seasonJobs,rotationFollowUps,seasonSchedule,yearProjection} from './annual.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
 import {createRotationDraftStore} from './rotation-drafts.mjs'
@@ -114,8 +114,9 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       const practice = url.pathname.startsWith('/api/practice/v1/')
       const path = practice ? '/api/v1/' + url.pathname.slice('/api/practice/v1/'.length) : url.pathname
       let db = synthetic
-      const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format(clock())
-      const scheduleYear = planningYear ?? Number(today.slice(0,4))
+      const calendarToday = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format(clock())
+      const scheduleYear = planningYear ?? Number(calendarToday.slice(0,4))
+      const today = practice && scheduleYear > Number(calendarToday.slice(0,4)) ? scheduleYear + '-01-01' : calendarToday
       if (req.method === 'POST' && req.headers.origin !== origin) throw new Fault(403, 'Cross-origin request denied')
       if (req.method === 'GET' && path === '/healthz') return send(res, 200, {status: 'ok', mode, revision})
       if (req.method === 'GET' && path === '/api/v1/config') {
@@ -165,8 +166,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       const snapshot = () => {
         if (!db) return readJobs(today)
         const jobs = db.list()
-        const vessels = [...new Map(jobs.map(({vesselId,vessel,fleetId}) =>
-          [vesselId,{vesselId,vessel,fleetId}])).values()]
+        const vessels = syntheticRoster(jobs).map(({vesselId,vessel,fleetId})=>({vesselId,vessel,fleetId}))
         return {jobs,vessels,issues:{}}
       }
       if (path === '/api/v1/integrations/command-center/summary') {
@@ -196,7 +196,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       }
       if (req.method === 'GET' && path === '/api/v1/me') return send(res,200,{
         id:actor.id,name:actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'),role:actor.role,
-        practiceAvailable:canPractice
+        practiceAvailable:canPractice,trainingToday:practice ? today : undefined
       })
       if (practice && req.method === 'GET') {
         practiceDb = syntheticStore(':memory:',await rotationDrafts.readPractice(signed.planningProfile))
@@ -217,21 +217,27 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       }
       if (path === '/api/v1/scheduling/season' && req.method === 'GET') {
         const {jobs,vessels = []} = await snapshot()
-        const cycles = db && actor.role === 'owner' ? db.annual.archive(scheduleYear).cycles : []
+        const cycles = db ? db.annual.archive(scheduleYear).cycles : []
         return send(res,200,seasonSchedule(vessels,jobs,actor,scheduleYear,today,Boolean(db),cycles))
       }
       if (path === '/api/v1/scheduling/crew-b-suggestion') {
         if (!canWrite || actor.role !== 'instructor') throw new Fault(403,'Instructor staging access required')
         if (req.method === 'GET') return send(res,200,db.annual.suggestion(
-          actor,url.searchParams.get('vesselId'),scheduleYear))
+          actor,url.searchParams.get('vesselId'),scheduleYear,today))
         if (req.method === 'POST') {
           const input = await scheduleCommand()
           if (input.action !== 'suggest_crew_b') throw new Fault(403,'Only Crew B suggestions are accepted')
           return send(res,200,await mutate(store=>store.annual.command(actor,input,today,scheduleYear)))
         }
       }
+      if (path === '/api/v1/scheduling/crew-a-dates' && req.method === 'POST') {
+        if (!canWrite || actor.role !== 'instructor') throw new Fault(403,'Instructor staging access required')
+        const input = await scheduleCommand()
+        if (input.cohort !== 'A' || input.action !== 'record_crew_a_dates') throw new Fault(403,'Only Crew A dates are accepted')
+        return send(res,200,await mutate(store=>store.annual.command(actor,input,today,scheduleYear)))
+      }
       if (path === '/api/v1/scheduling/notices' && req.method === 'GET') {
-        return send(res, 200, db && actor.role === 'instructor' ? db.annual.notices(actor) : [])
+        return send(res, 200, db && actor.role === 'instructor' ? db.annual.notices(actor,today) : [])
       }
       if (path === '/api/v1/owner/scheduling/drafts') {
         if (actor.role !== 'owner' || !actor.planningProfile) throw new Fault(403,'Owner draft access required')
@@ -274,10 +280,11 @@ export function createServer({mode, origin, demoKey, local = false, database = '
               status:job.status === 'completed' ? 'completed' : 'tentative', startsOn:job.startsOn,endsOn:job.endsOn,
               flags:job.status === 'completed' ? [] : [...new Set([...job.flags,'unconfirmed'])]
             }))
-            return send(res,200,{year,activeYear,writable:false,vessels,cycles,
+            return send(res,200,{year,activeYear,writable:false,vessels:vessels.map(vessel=>
+              ({...vessel,crewBLocked:!crewAComplete(vessel,year,jobs,today)})),cycles,
               planningProfile:year === activeYear ? actor.planningProfile : undefined,
               sharedDrafts:Boolean(year === activeYear && rotationDrafts && actor.planningProfile),
-              publicationReview:year === activeYear ? rotationPublicationReview({vessels,jobs,issues},year) : undefined,
+              publicationReview:year === activeYear ? rotationPublicationReview({vessels,jobs,issues},year,today) : undefined,
               followUps:year === activeYear ? rotationFollowUps(vessels,jobs,[],today,year) : []})
           }
           if (format === 'pdf') {
@@ -318,12 +325,14 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return send(res, 200, await mutate(store=>store.command(actor,data,today,scheduleYear)))
       }
       if (req.method !== 'GET') throw new Fault(404, 'Operation unavailable')
-      const list = async () => {
-        const {jobs} = await snapshot()
-        return yearProjection(db ? jobs : jobs.map(job => ({...job,sourceConfirmationUnknown:true})),today)
+      const list = async (includeRoster = false) => {
+        const {jobs,vessels = []} = await snapshot()
+        const rows = includeRoster && db ? seasonJobs(vessels,jobs,scheduleYear,true) : jobs
+        return yearProjection(db ? rows : rows.map(job => ({...job,sourceConfirmationUnknown:true})),today)
       }
       if (path === '/api/v1/jobs') {
-        return send(res, 200, (await list()).filter(job => visible(actor, job, today)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; if (job.historical !== undefined) Object.assign(view,{historical:job.historical,upcoming:job.upcoming,flags:job.flags}); return view }))
+        const jobs = await list(true)
+        return send(res, 200, jobs.filter(job => visible(actor, job, today,jobs)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; if (job.historical !== undefined) Object.assign(view,{historical:job.historical,upcoming:job.upcoming,flags:job.flags}); return view }))
       }
       if (path === '/api/v1/owner/reconciliation') {
         if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
@@ -338,8 +347,9 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       }
       const match = path.match(/^\/api\/v1\/jobs\/([\w-]{1,100})\/(training-log|details)$/)
       if (!match) throw new Fault(404, 'Operation unavailable')
-      const job = (await list()).find(job => job.id === match[1])
-      if (!job || !visible(actor, job, today)) throw new Fault(404, 'Job unavailable')
+      const jobs = await list(true)
+      const job = jobs.find(job => job.id === match[1])
+      if (!job || !visible(actor, job, today,jobs)) throw new Fault(404, 'Job unavailable')
       if (actor.role === 'customer') throw new Fault(403, 'Approved summary only')
       if (match[2] === 'details') {
         return send(res, 200, {...publicJob(job), attendance: job.attendance ?? [], trainingNotes: job.trainingNotes ?? '',

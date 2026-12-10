@@ -7,23 +7,37 @@ export class Fault extends Error {
 
 export const jobFields = [
   'id', 'vessel', 'fleetId', 'vesselId', 'crew', 'startsOn', 'endsOn',
-  'status', 'instructorId', 'version', 'year', 'completedOn', 'annualCycle', 'markedPending'
+  'status', 'instructorId', 'version', 'year', 'completedOn', 'annualCycle', 'markedPending', 'rosterOnly'
 ]
 
 export function publicJob(job) {
   return Object.fromEntries(jobFields.map(name => [name, job[name]]))
 }
 
-export function inWindow(job, today) {
-  return (job.startsOn === null && job.endsOn === null) ||
-    (Boolean(job.startsOn && job.endsOn) && today >= job.startsOn && today <= job.endsOn)
+export function crewCode(crew) {
+  return /^(?:crew )?([ab])(?: crew)?$/i.exec(String(crew ?? '').trim())?.[1].toUpperCase()
 }
 
-export function visible(actor, job, today) {
+export function crewAComplete(vessel,year,jobs,today = year + '-12-31') {
+  if (!Number.isInteger(year) || !vessel.fleetId) return false
+  const matches = jobs.filter(job => job.vesselId === vessel.vesselId && job.year === year && crewCode(job.crew) === 'A')
+  const [a] = matches
+  return matches.length === 1 && a.fleetId === vessel.fleetId && a.status === 'completed' &&
+    typeof a.completedOn === 'string' && datePattern.test(a.completedOn) && a.completedOn.startsWith(year+'-') && a.completedOn <= today &&
+    Number.isFinite(Date.parse(a.completedOn)) && new Date(a.completedOn).toISOString().slice(0,10) === a.completedOn
+}
+
+export function inWindow(job, today) {
+  return (crewCode(job.crew) !== 'B' && job.startsOn === null && job.endsOn === null) ||
+    (Boolean(job.startsOn && job.endsOn) && (!Number.isInteger(job.year) ||
+      [job.startsOn,job.endsOn].every(date=>date.startsWith(job.year+'-'))) && today >= job.startsOn && today <= job.endsOn)
+}
+
+export function visible(actor, job, today, jobs = []) {
   if (actor.role === 'owner') return true
   if (!actor.scopes.some(scope => scope.fleetId === job.fleetId && scope.vesselId === job.vesselId)) return false
   if (actor.role === 'customer') return job.customerId === actor.customerId && job.released === true
-  if (actor.role !== 'instructor') return false
+  if (actor.role !== 'instructor' || (crewCode(job.crew) === 'B' && !crewAComplete(job,job.year,jobs,today))) return false
   return job.instructorId === actor.id ||
     (job.status === 'available' && !job.instructorId && job.claimable && inWindow(job, today))
 }
@@ -34,8 +48,8 @@ const actions = {
   owner: new Set(['assign', 'schedule', 'release', 'reopen'])
 }
 
-export function allow(actor, job, action, today) {
-  if (!visible(actor, job, today)) throw new Fault(404, 'Job unavailable')
+export function allow(actor, job, action, today, jobs = []) {
+  if (!visible(actor, job, today,jobs)) throw new Fault(404, 'Job unavailable')
   if (!actions[actor.role]?.has(action)) throw new Fault(403, 'Action unavailable')
   if (actor.role === 'instructor' && action !== 'claim' && job.instructorId !== actor.id) {
     throw new Fault(403, 'This job must be assigned to you')

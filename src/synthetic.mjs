@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { allow, Fault, transition } from './domain.mjs'
-import { annualStore } from './annual.mjs'
+import { annualStore, seasonJobs } from './annual.mjs'
 import { equipmentStore } from './equipment.mjs'
 
 export const actors = Object.freeze({
@@ -13,6 +13,11 @@ export const actors = Object.freeze({
   'demo-customer': {id: 'demo-customer', name: 'North Fleet Customer', role: 'customer', customerId: 'north-customer',
     scopes: [{fleetId: 'demo-north', vesselId: 'vessel-1'}]}
 })
+
+export function syntheticRoster(jobs) {
+  return [...new Map(jobs.map(({vesselId,vessel,fleetId,customerId}) =>
+    [vesselId,{vesselId,vessel,fleetId,customerId}])).values()]
+}
 
 function seed() {
   const defaults = {
@@ -67,10 +72,11 @@ export function syntheticStore(path, snapshot) {
     }
   }
   const list = () => db.prepare('SELECT record FROM jobs ORDER BY id').all().map(row => JSON.parse(row.record))
-  const annual = annualStore(db, transact, hash, list, id => id ? actors[id] : Object.values(actors), job => {
+  const upsert = job => {
     db.prepare('INSERT INTO jobs VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record=excluded.record')
       .run(job.id,JSON.stringify(job))
-  })
+  }
+  const annual = annualStore(db, transact, hash, list, id => id ? actors[id] : Object.values(actors), upsert)
   for (const job of list()) {
     if (job.status === 'completed' && job.completedOn && !annual.hasCompletion(job.id)) {
       annual.recordCompletion(job,job.instructorId,job.completedOn)
@@ -107,10 +113,12 @@ export function syntheticStore(path, snapshot) {
       const fingerprint = hash({jobId, action, data, version})
       return transact(() => {
         const row = read.get(jobId)
-        if (!row) throw new Fault(404, 'Job unavailable')
-        const job = JSON.parse(row.record)
+        const jobs = list()
+        const job = row ? JSON.parse(row.record) : action === 'claim'
+          ? seasonJobs(syntheticRoster(jobs),jobs,planningYear,true).find(candidate=>candidate.id === jobId) : null
+        if (!job) throw new Fault(404, 'Job unavailable')
         // Scope must still be valid, including when replaying an acknowledged operation.
-        allow(actor, job, action, today)
+        allow(actor, job, action, today, jobs)
         const receipt = db.prepare('SELECT * FROM receipts WHERE actor = ? AND operation = ?').get(actor.id, operationId)
         if (receipt) {
           if (receipt.fingerprint !== fingerprint) throw new Fault(409, 'Operation ID already used')
@@ -128,7 +136,8 @@ export function syntheticStore(path, snapshot) {
         }
         transition(job, actor, action, data, today, id => actors[id])
         if (action === 'complete') annual.recordCompletion(job,actor.id,today)
-        db.prepare('UPDATE jobs SET record = ? WHERE id = ?').run(JSON.stringify(job), jobId)
+        delete job.rosterOnly
+        upsert(job)
         db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)').run(actor.id, operationId, fingerprint, jobId, job.version)
         return {jobId, version: job.version, replayed: false}
       })

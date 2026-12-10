@@ -66,9 +66,7 @@ export function createEntra(config, request = fetch) {
       if (!actor?.id || !['owner', 'instructor'].includes(actor.role) || !Array.isArray(actor.scopes)) {
         throw new Fault(403, 'This account is not assigned to ERT Operations')
       }
-      return actor.role === 'owner'
-        ? {...actor,planningProfile:challenge(JSON.stringify([tenant,clientId,oid]))}
-        : actor
+      return actor
     }
   }
 }

@@ -1,4 +1,0 @@
-{"id":"ERT-2027-01","extends":"ERT-SCH-001","requirement":"Default planning to 2027 only. Let the owner set Crew A and Crew B date ranges independently without importing prior-year dates."}
-{"id":"ERT-2027-02","extends":"ERT-04","requirement":"Use inclusive date windows. Label a vessel Unavailable if neither crew is in range, including unknown dates. Keep training progress distinct from today's availability and remove the Open label."}
-{"id":"ERT-2027-03","extends":"ERT-05","requirement":"Allow assigned contractors to mark training Pending or Complete, preserving attendance and history."}
-{"id":"ERT-2027-04","extends":"ERT-SCH-003","requirement":"Allow an assigned instructor to suggest Crew B dates for that vessel. Only the owner can approve them and change the schedule."}

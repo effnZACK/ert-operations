@@ -1,1 +1,0 @@
-{"id":"ERT-2027-06","extends":"ERT-2027-05","requirement":"Keep owner-only 2027 planning drafts available on signed devices using isolated staging persistence and explicit local-to-shared copying. Reject stale writes and retain separate authorization for any operational publication."}

@@ -2,7 +2,8 @@ import {draftsFor, localData, updateDraft, deleteDraft, rotationPlans, saveRotat
 
 const $ = id => document.getElementById(id)
 const statusNames = {available:'Pending', assigned:'Pending', in_progress:'In progress', completed:'Complete'}
-const availabilityNames = {available:'Available',unavailable:'Unavailable',pending:'Pending',in_progress:'Training in progress',completed:'Training complete'}
+const crewA = crew=>/^(?:crew )?a(?: crew)?$/i.test(crew?.trim() ?? '')
+const availabilityNames = {locked:'Locked',available:'Available',unavailable:'Unavailable',pending:'Pending',in_progress:'Training in progress',completed:'Training complete'}
 const trainingStatus = job => job.markedPending && job.status === 'in_progress' ? 'Pending' : (statusNames[job.status] ?? job.status)
 const classes = ['First Aid', 'CPR', 'Confined Space', 'Firefighting', 'Basic Rescue', 'Incident Command', 'Drug and Alcohol']
 let config
@@ -194,12 +195,16 @@ async function sync() {
 async function renderDrafts() {
   $('pending-drafts')?.remove()
   if (!actor || config?.mode !== 'synthetic') return
-  const rows = (await draftsFor(actor.id)).filter(row=>Boolean(row.practice) === Boolean(config.practice))
-  if (!rows.length) return
+  const rows = (await draftsFor(actor.id)).filter(row=>Boolean(row.practice) === Boolean(config.practice) &&
+    (row.entry.action !== 'suggest_crew_b' || (navigator.onLine && season.some(slot=>
+      slot.canSuggest && slot.vesselId === row.entry.vesselId))))
+  const visibleRows = rows.filter(row=>row.entry.action === 'suggest_crew_b' || jobs.some(job=>
+    job.id === row.entry.jobId && (navigator.onLine || crewA(job.crew))))
+  if (!visibleRows.length) return
   const section = node('section')
   section.id = 'pending-drafts'
   section.append(node('h3', 'On this device'))
-  for (const row of rows) {
+  for (const row of visibleRows) {
     const entries = row.entry.data.entries ?? [row.entry.data]
     const line = node('ul')
     if (row.entry.action === 'suggest_crew_b') {
@@ -415,7 +420,7 @@ function dateForm(title,dates,save,label = 'Save Dates') {
 }
 
 const publicationLabels = {
-  missing:'Missing record',existing:'Existing record',protected:'Training started or completed',
+  roster_ready:'Roster eligible',awaiting_crew_a:'Awaiting Crew A completion',missing:'Missing record',existing:'Existing record',protected:'Training started or completed',
   duplicate:'Duplicate records',fleet_review:'Review fleet link',source_review:'Review source record'
 }
 
@@ -462,20 +467,21 @@ async function annualSchedule(selection = {}, target, edit = ownerEdit) {
   }
   panel.replaceChildren(node('h2',target ? vessel.vessel : 'Schedule & Approvals'),filters,
     node('h3',(target ? '' : vessel.vessel + ' · ') + 'Crew ' + cohort + ' · ' + data.year),
-    node('p',(cycleNames[cycle?.status] ?? 'Awaiting rotation dates') +
+    node('p',(cycleNames[cycle?.status] ?? (cohort === 'A' ? 'Dates optional' : 'Awaiting rotation dates')) +
       (cycle?.startsOn ? ' · ' + cycle.startsOn + ' to ' + cycle.endsOn : '')))
   const schedule = node('dl')
   schedule.className = 'crew-overview'
   for (const {id,name} of [{id:'A',name:'Crew A'},{id:'B',name:'Crew B'}]) {
     const row = data.cycles.find(row => row.vesselId === vessel.vesselId && row.cohort === id)
     const completed = data.training?.some(job => job.vesselId === vessel.vesselId && job.crew === id + ' Crew')
-    const value = node('dd',(row?.startsOn ? row.startsOn + ' to ' + row.endsOn : 'Dates needed') +
-      (completed || row?.status === 'completed' ? ' · Complete' : ' · Pending'))
+    const locked = id === 'B' && vessel.crewBLocked
+    const value = node('dd',(row?.startsOn ? row.startsOn + ' to ' + row.endsOn : id === 'A' ? 'Dates optional' : 'Dates needed') +
+      (locked ? ' · Locked until Crew A is complete' : completed || row?.status === 'completed' ? ' · Complete' : ' · Pending'))
     schedule.append(node('dt',name),value)
   }
   panel.append(schedule)
   if (!target && data.publicationReview) panel.append(publicationReview(data.publicationReview))
-  const suggestions = data.cycles.filter(row => row.suggestion)
+  const suggestions = data.cycles.filter(row => row.suggestion && !row.locked)
   if (!target && suggestions.length) {
     const review = node('section')
     review.append(node('h3','Crew B Suggestions Awaiting Approval'))
@@ -542,7 +548,7 @@ async function annualSchedule(selection = {}, target, edit = ownerEdit) {
     field('Rotation starts','input','startsOn',{type:'date',required:true,value:cycle?.proposed?.startsOn ?? cycle?.startsOn ?? ''}),
     field('Rotation ends','input','endsOn',{type:'date',required:true,value:cycle?.proposed?.endsOn ?? cycle?.endsOn ?? ''})
   ]
-  if (cycle?.suggestion) {
+  if (cycle?.suggestion && !cycle.locked) {
     const proposal = cycle.suggestion
     const review = node('section')
     const actions = node('div')
@@ -583,7 +589,7 @@ async function annualSchedule(selection = {}, target, edit = ownerEdit) {
     panel.append(form('Assign instructor',[instructor],save('assign')))
   }
   const jobs = data.training.filter(job => job.vesselId === vessel.vesselId && job.crew === cohort + ' Crew')
-  if (cycle?.confirmation && jobs.length) {
+  if ((cohort === 'A' || cycle?.confirmation) && jobs.length) {
     const completion = choice('Training completion',jobs.map(job => ({id:job.id,name:'Completed ' + job.completedOn})))
     completion.lastChild.name = 'jobId'
     panel.append(form('Record Crew Completion',[completion],save('complete_cycle')))
@@ -591,6 +597,7 @@ async function annualSchedule(selection = {}, target, edit = ownerEdit) {
 }
 
 async function show(job, slot) {
+  if (actor.role === 'instructor' && !navigator.onLine && (slot?.cohort === 'B' || (job && !crewA(job.crew)))) return
   opened = slot ? slot.vesselId + '-' + slot.cohort : job.id
   for (const item of $('jobs').querySelectorAll('button[data-id]')) item.setAttribute('aria-pressed', String(item.dataset.id === opened))
   const region = $('detail')
@@ -601,8 +608,8 @@ async function show(job, slot) {
     const path = '/api/v1/scheduling/crew-b-suggestion'
     const selection = opened
     const {version,suggestion,crewA} = await get(path + '?vesselId=' + encodeURIComponent(slot.vesselId))
-    if (opened !== selection) return
-    region.append(node('p',crewA ? 'Crew A · ' + crewA.startsOn + ' to ' + crewA.endsOn : 'Crew A dates are not confirmed.'))
+    if (opened !== selection || !navigator.onLine) return
+    region.append(node('p',crewA?.startsOn ? 'Crew A · ' + crewA.startsOn + ' to ' + crewA.endsOn : 'Crew A is complete.'))
     if (suggestion) region.append(node('p','Awaiting owner approval · ' +
       suggestion.startsOn + ' to ' + suggestion.endsOn))
     const suggest = dateForm('Suggest Crew B Dates for Approval',suggestion,
@@ -611,9 +618,9 @@ async function show(job, slot) {
     region.append(suggest)
   }
   if (!job) { await renderDrafts(); return }
-  if (slot && slot.availability !== 'unavailable') region.append(node('p',trainingStatus(job)))
+  if (slot) region.append(node('p',trainingStatus(job)))
   const selection = opened
-  region.append(node('p', job.startsOn ? job.startsOn + ' to ' + job.endsOn : 'Annual rotation'))
+  region.append(node('p', job.startsOn ? job.startsOn + ' to ' + job.endsOn : crewA(job.crew) ? 'Dates optional' : 'Dates needed'))
   if (job.flags?.length) region.append(node('p', job.flags.map(flag => scheduleFlags[flag]).join(' · ')))
   if (job.completedOn) region.append(node('p', 'Completed ' + job.completedOn))
   if (config.mode !== 'synthetic' || actor.role === 'customer' ||
@@ -626,7 +633,7 @@ async function show(job, slot) {
     return
   }
   if (actor.role === 'instructor' && job.instructorId === actor.id && job.status === 'in_progress') {
-    region.append(button('Download job for offline practice', () => packJob(job)))
+    if (crewA(job.crew)) region.append(button('Download job for offline practice', () => packJob(job)))
   }
   if (actor.role === 'owner') {
     const queue = await get('/api/v1/owner/queue')
@@ -646,6 +653,15 @@ async function show(job, slot) {
     }
   }
   if (actor.role === 'instructor') {
+    if (slot?.canRecordDates && navigator.onLine) {
+      region.append(dateForm('Record Crew A Dates',job,async data => {
+        await get('/api/v1/scheduling/crew-a-dates',{action:'record_crew_a_dates',cohort:'A',
+          year:config.planningYear,vesselId:slot.vesselId,version:slot.cycleVersion,
+          operationId:crypto.randomUUID(),data})
+        await refresh()
+        say('Crew A dates saved.')
+      }))
+    }
     if (job.status === 'available' && (!slot || slot.canClaim)) region.append(button('Claim this job', () => command(job, 'claim'), true))
     if (job.status === 'assigned' && (!slot || slot.availability === 'available')) region.append(button('Start training', () => command(job, 'start'), true))
     if (job.annualCycle && job.status === 'in_progress' && !job.markedPending) {
@@ -699,6 +715,7 @@ async function show(job, slot) {
 }
 
 async function packJob(job) {
+  if (!crewA(job.crew)) return
   const view = {id:job.id, vessel:job.vessel, crew:job.crew, status:job.status, instructorId:actor.id,
     startsOn:job.startsOn, endsOn:job.endsOn, version:job.version}
   await localData('readwrite', store => store.put({key:packKey, actorId:actor.id, practice:Boolean(config.practice), job:view,
@@ -708,7 +725,7 @@ async function packJob(job) {
 
 async function openPack() {
   const pack = await localData('readonly', store => store.get(packKey), 'job-packs')
-  if (!pack || pack.expires <= Date.now() || !pack.actorId.startsWith('demo-')) {
+  if (!pack || pack.expires <= Date.now() || !pack.actorId.startsWith('demo-') || !crewA(pack.job?.crew)) {
     say('Connect to load your jobs. There is no valid offline practice pack on this device.')
     return
   }
@@ -749,7 +766,8 @@ async function refresh() {
   refreshFleetFilter()
   await renderJobs()
   const notices = $('schedule-notices')
-  const changes = actor.role === 'instructor' ? await get('/api/v1/scheduling/notices') : []
+  const loaded = actor.role === 'instructor' ? await get('/api/v1/scheduling/notices') : []
+  const changes = navigator.onLine ? loaded : loaded.filter(change=>change.cohort === 'A')
   notices.hidden = changes.length === 0
   notices.replaceChildren(node('h2','Schedule Changes'), ...changes.map(change => node('p',
     change.vessel + ' · Crew ' + change.cohort + ' · ' + (change.proposalRejected ? 'Suggestion rejected' :
@@ -764,7 +782,8 @@ async function renderJobs() {
   const seasonView = !offlinePack && actor.role !== 'customer' && ['season','available','unavailable'].includes(filter)
   let entries
   if (seasonView) {
-    const groups = Map.groupBy(season.filter(slot=>!fleet || slot.fleetId === fleet), slot => slot.vesselId)
+    const groups = Map.groupBy(season.filter(slot=>(!fleet || slot.fleetId === fleet) &&
+      (actor.role !== 'instructor' || navigator.onLine || slot.cohort === 'A')), slot => slot.vesselId)
     entries = [...groups.values()].flatMap(slots => {
       const status = ['available','in_progress','pending','completed'].find(value =>
         slots.some(slot => slot.availability === value)) ?? 'unavailable'
@@ -773,7 +792,7 @@ async function renderJobs() {
       return matching.length ? [{vessel:slots[0].vessel,status,slots:matching}] : []
     }).sort((a,b) => Number(b.status === 'available') - Number(a.status === 'available') || a.vessel.localeCompare(b.vessel))
   } else {
-    entries = jobs.filter(job => (!fleet || job.fleetId === fleet) && matches(job.vessel,job.crew) && (offlinePack ||
+    entries = jobs.filter(job => (actor.role !== 'instructor' || navigator.onLine || crewA(job.crew)) && (!fleet || job.fleetId === fleet) && matches(job.vessel,job.crew) && (offlinePack ||
       (filter === 'historical' ? job.year < config.planningYear :
         job.status === 'completed' && (actor.role === 'customer' || job.year === config.planningYear))))
       .sort((a,b) => (b.completedOn ?? '').localeCompare(a.completedOn ?? ''))
@@ -805,13 +824,12 @@ async function renderJobs() {
       const job = byJob.get(slot.jobId)
       const crew = node('section')
       crew.className = 'crew-cell'
-      const dates = slot.startsOn && slot.endsOn ? slot.startsOn + ' – ' + slot.endsOn : 'Dates needed'
-      const availability = slot.windowStatus === 'future' ? 'Upcoming' :
-        slot.windowStatus === 'available' ? 'Available' : 'Unavailable'
+      const dates = slot.startsOn && slot.endsOn ? slot.startsOn + ' – ' + slot.endsOn : slot.cohort === 'A' ? 'Dates optional' : 'Dates needed'
+      const availability = availabilityNames[slot.windowStatus] ?? 'Unavailable'
       const badge = node('span',availability)
       badge.className = 'badge ' + (slot.windowStatus ?? 'unavailable')
       crew.append(node('strong','Crew ' + slot.cohort),node('span',dates),badge,
-        node('span',job ? trainingStatus(job) : 'Pending'))
+        node('span',slot.locked ? 'Crew A must be complete' : job ? trainingStatus(job) : 'Pending'))
       if (slot.proposalPending) crew.append(node('span','Approval pending'))
       if (actor.role === 'owner') {
         const verb = config.mode === 'synthetic' ? (slot.startsOn ? 'Edit Dates' : 'Add Dates') : 'View Dates'
@@ -826,7 +844,7 @@ async function renderJobs() {
         })
         edit.setAttribute('aria-label',verb + ' for ' + slot.vessel + ' Crew ' + slot.cohort)
         crew.append(edit)
-      } else {
+      } else if (slot.jobId || slot.canSuggest) {
         addEntry(crew,slot.vesselId + '-' + slot.cohort,slot.canSuggest ? 'Suggest Crew B Dates' : 'View Crew ' + slot.cohort,
           '',job,slot)
       }
@@ -942,8 +960,14 @@ $('fleet-filter').addEventListener('change', () => renderJobs().catch(error => s
 $('vessel-search').addEventListener('input', () => renderJobs().catch(error => say(error.message)))
 $('annual-tab').addEventListener('click', () => annualSchedule().catch(error => say(error.message)))
 $('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))
-addEventListener('online', () => (offlinePack ? boot() : sync().then(renderDrafts)).catch(error => say(error.message)))
-addEventListener('offline', () => say('Offline. Attendance drafts for the open job can be saved on this device.'))
+addEventListener('online', () => (offlinePack ? boot() : refresh().then(sync).then(renderDrafts)).catch(error => say(error.message)))
+addEventListener('offline', () => {
+  if (actor?.role === 'instructor') {
+    $('schedule-notices').replaceChildren()
+    renderJobs().catch(error=>say(error.message))
+  }
+  say('Offline. Attendance drafts for an open Crew A job can be saved on this device.')
+})
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
 boot().catch(async () => {
   if (!navigator.onLine) {

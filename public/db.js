@@ -1,12 +1,10 @@
 const storeName = 'training-drafts'
-const planningStore = 'rotation-plans'
 
 export async function localData(mode, run, name = storeName) {
   const db = await new Promise((resolve, reject) => {
-    const request = indexedDB.open('ert-device', 3)
+    const request = indexedDB.open('ert-device', 2)
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(storeName)) request.result.createObjectStore(storeName, {keyPath: 'key'})
-      if (!request.result.objectStoreNames.contains(planningStore)) request.result.createObjectStore(planningStore, {keyPath: 'key'})
       if (!request.result.objectStoreNames.contains('job-packs')) request.result.createObjectStore('job-packs', {keyPath: 'key'})
     }
     request.onsuccess = () => resolve(request.result)
@@ -52,33 +50,4 @@ export async function deleteDraft(key, operationId) {
     }
     return request
   })
-}
-
-export function rotationPlans(profile, year) {
-  return localData('readonly', store => store.getAll(), planningStore).then(rows =>
-    rows.filter(row => row.profile === profile && row.year === year && row.windows))
-}
-
-export async function saveRotationPlan(profile, year, vesselId, version, windows) {
-  const key = JSON.stringify([profile,year,vesselId])
-  let changed
-  await localData('readwrite', store => {
-    const request = store.get(key)
-    request.onsuccess = () => {
-      const prior = request.result
-      if ((prior?.version ?? 0) !== version) return
-      const row = {key,profile,year,vesselId,version:version+1}
-      // A cleared record keeps its version so a stale tab cannot restore deleted dates.
-      if (Object.values(windows).some(Boolean)) row.windows = windows
-      store.put(row)
-      changed = row
-    }
-    return request
-  }, planningStore)
-  if (!changed) throw new Error('These drafts changed in another tab. Reload the vessel and try again.')
-  return changed
-}
-
-export function rotationPlan(profile, year, vesselId) {
-  return localData('readonly',store => store.get(JSON.stringify([profile,year,vesselId])),planningStore)
 }

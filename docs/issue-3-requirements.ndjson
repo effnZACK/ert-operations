@@ -1,3 +1,0 @@
-{"id":"ERT-2027-07","extends":"ERT-2027-02","requirement":"Make Vessel Jobs the primary workflow with compact accessible controls, fleet and status filters, independent crew dates and training state, and regression-checked desktop and mobile geometry."}
-{"id":"ERT-2027-08","extends":"ERT-2027-04","requirement":"Support direct owner date edits, scoped Crew B suggestions, owner approve, revise and reject decisions, first-party notifications and immutable proposal and outcome evidence, including idempotent reconnect."}
-{"id":"ERT-2027-09","extends":"ERT-2027-06","requirement":"Qualify a signed isolated cross-device practice workflow using only the private staging blob. Maintain an explicit production write boundary."}

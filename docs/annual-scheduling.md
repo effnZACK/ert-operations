@@ -40,3 +40,11 @@ An instructor assigned to a 2027 annual cycle can suggest Crew B dates for the s
 The signed owner can select a boat, enter both crew windows and save in the same browser. Leave both fields blank for a crew to omit or clear its draft. Download the draft CSV to retain a portable copy by BoatMaster ID. Drafts are stored in the browser profile, separated by the signed Microsoft account, and survive reloading and normal sign-out. Clearing site data removes them. A signed owner session and the live read-only roster are required to open the editor. Draft dates do not change current availability, send notices, or appear in training archives or Command Center.
 
 Deployment keeps Microsoft staging read-only at the shared API. Operational publishing and cross-device editing still require a durable, separately authorized write path with a verified migration. The CSV is a planning handoff and does not automatically import or publish to SharePoint.
+
+## 2027 Crew Sequence
+
+The fleet and vessel roster supplies season-opening Crew A eligibility. An eligible instructor can claim and start Crew A without rotation dates during the season. Claim or owner assignment creates one durable training job for the vessel, year and crew. If dates are agreed, the owner or assigned instructor can record the current-year window. A dated job is available only within that window. Training status remains visible separately so pending and completed work can be distinguished from calendar availability.
+
+Crew B remains hidden from instructor views and endpoints until verified Crew A completion for that vessel, fleet and training year. The owner can prepare dates while Crew B is locked. An eligible assigned instructor can suggest Crew B dates after Crew A is complete, subject to owner approval. Offline practice downloads cover Crew A. The application refreshes eligibility before restoring Crew B after a reconnect.
+
+The signed owner practice workspace uses January 1 of the planning year when testing before that year begins. Microsoft SharePoint mode continues to use the real Central Time calendar.
