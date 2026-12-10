@@ -10,6 +10,7 @@ let actor
 let jobs = []
 let season = []
 let opened
+let ownerEdit = 0
 let syncing = false
 let offlinePack = false
 let practiceRole = location.pathname === '/' && new URLSearchParams(location.search).has('practice')
@@ -413,9 +414,10 @@ function dateForm(title,dates,save,label = 'Save Dates') {
   return disclosure
 }
 
-async function annualSchedule(selection = {}, target) {
+async function annualSchedule(selection = {}, target, edit = ownerEdit) {
   const path = '/api/v1/owner/scheduling'
   const data = await get(path + (selection.year ? '?year=' + encodeURIComponent(selection.year) : ''))
+  if (target && edit !== ownerEdit) return
   if (!target) showPanel('annual-panel')
   const panel = target ?? $('annual-panel')
   const vessel = data.vessels.find(row => row.vesselId === selection.vesselId) ?? data.vessels[0]
@@ -504,11 +506,11 @@ async function annualSchedule(selection = {}, target) {
       await get(path,{action,year:data.year,vesselId:vessel.vesselId,cohort,version:cycle?.version ?? 0,
         operationId:crypto.randomUUID(),data:fields})
     } catch (error) {
-      if (error.status === 409) await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort},target)
+      if (error.status === 409) await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort},target,edit)
       throw error
     }
     await refresh()
-    await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort},target)
+    await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort},target,edit)
     say('Schedule saved.')
   }
   const dates = () => [
@@ -791,7 +793,9 @@ async function renderJobs() {
         const edit = button(verb,async () => {
           opened = undefined
           const detail = $('detail')
-          await annualSchedule({vesselId:slot.vesselId,cohort:slot.cohort},detail)
+          const edit = ++ownerEdit
+          await annualSchedule({vesselId:slot.vesselId,cohort:slot.cohort},detail,edit)
+          if (edit !== ownerEdit) return
           detail.focus({preventScroll:true})
           detail.scrollIntoView({block:'nearest'})
         })
