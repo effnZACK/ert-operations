@@ -1,18 +1,16 @@
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
 import {createHash,randomUUID} from 'node:crypto'
 import {once} from 'node:events'
+import {createServer} from '../src/server.mjs'
 
-const port = 17000 + process.pid % 10000
-const origin = 'http://localhost:' + port
-const address = 'http://127.0.0.1:' + port
+const origin = 'http://localhost'
 const bridgeKey = 'fixture-command-center-key-for-test-only'
-const processEnv = {...process.env, PORT:String(port), ERT_ORIGIN:origin,
-  ERT_COMMAND_CENTER_DIGEST:createHash('sha256').update(bridgeKey).digest('hex')}
-for (const name of ['RENDER', 'ERT_MODE', 'ERT_SYNTHETIC_DATABASE']) delete processEnv[name]
-const child = spawn(process.execPath, ['src/server.mjs'], {env:processEnv, stdio:['ignore','pipe','inherit']})
+const server = createServer({mode:'synthetic',local:true,origin,clock:()=>new Date('2026-12-10T18:00:00Z'),
+  ownerIntegrationDigest:createHash('sha256').update(bridgeKey).digest('hex')})
+server.listen(0,'127.0.0.1')
+await once(server,'listening')
+const address = 'http://127.0.0.1:' + server.address().port
 try {
-  await Promise.race([once(child.stdout,'data'), once(child,'exit').then(() => {throw new Error('Server stopped')})])
   async function call(path, {cookie, data, source = origin, bearer} = {}) {
     const headers = cookie ? {Cookie:cookie} : {}
     if (bearer) headers.Authorization = 'Bearer ' + bearer
@@ -41,6 +39,21 @@ try {
   assert.equal(shared.inProgress,1)
   assert.equal((await call('/api/v1/jobs',{bearer:bridgeKey})).status,401)
   assert.equal((await call(summaryPath,{bearer:bridgeKey,data:{}})).status,404)
+  const schedule = '/api/v1/owner/scheduling'
+  assert.equal((await call(schedule,{bearer:bridgeKey})).status,401)
+  assert.equal((await call(schedule,{cookie})).status,403)
+  assert.equal((await call(schedule+'?archive=pdf',{cookie})).status,403)
+  const annual = (action,data,version) => ({action,data,version,operationId:randomUUID(),
+    year:2026,vesselId:'vessel-2',cohort:'B'})
+  const approved = annual('confirm_dates',{startsOn:'2026-12-10',endsOn:'2026-12-22',source:'Fixture fleet'},0)
+  assert.equal((await call(schedule,{cookie:owner,data:approved})).status,200)
+  const assigned = annual('assign',{instructorId:'demo-instructor'},1)
+  assert.equal((await call(schedule,{cookie:owner,data:assigned})).status,200)
+  assert.equal((await (await call(schedule,{cookie:owner})).json()).cycles[0].status,'confirmed')
+  assert.equal((await (await call('/api/v1/scheduling/notices',{cookie})).json()).length,1)
+  const archive = await call(schedule+'?archive=pdf',{cookie:owner})
+  assert.equal(archive.headers.get('content-type'),'application/pdf')
+  assert.match(await archive.text(),/^%PDF-1.4[\s\S]*Harbor Light[\s\S]*%%EOF/)
   const other = await login('demo-other')
   const customer = await login('demo-customer')
   assert.equal((await call('/api/v1/jobs/job-103/details',{cookie})).status,404)
@@ -65,8 +78,8 @@ try {
   assert.match(csv, /"Northstar","A Crew","CPR","2026-12-10","4"/)
   assert.equal((await call('/auth/logout',{cookie,data:{}})).status,200)
   assert.equal((await call('/api/v1/jobs',{cookie})).status,401)
-  console.log('External HTTP verification passed: actor scope, command-center isolation, retries and protected CSV.')
+  console.log('External HTTP verification passed: actor scope, Command Center isolation, annual scheduling, retries and protected exports.')
 } finally {
-  child.kill()
-  await once(child,'exit')
+  server.close()
+  await once(server,'close')
 }

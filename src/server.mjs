@@ -6,6 +6,8 @@ import {actors, syntheticStore} from './synthetic.mjs'
 import {Fault, publicJob, visible} from './domain.mjs'
 import {createEntra, newToken} from './entra.mjs'
 import {categories, locations} from './equipment.mjs'
+import {annualPdf} from './archive.mjs'
+import {yearProjection} from './annual.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
 const files = new Map(Object.entries({
@@ -165,6 +167,31 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       const actor = active(sessions, cookie.token)?.actor
       if (!actor) throw new Fault(401, 'Sign in to continue')
       if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name, role: actor.role})
+      if (path === '/api/v1/scheduling/notices' && req.method === 'GET') {
+        return send(res, 200, db && actor.role === 'instructor' ? db.annual.notices(actor) : [])
+      }
+      if (path === '/api/v1/owner/scheduling') {
+        if (!db || actor.role !== 'owner') throw new Fault(403, 'Owner scheduling access required')
+        if (req.method === 'GET') {
+          const year = Number(url.searchParams.get('year') ?? today.slice(0,4))
+          if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new Fault(422, 'Enter a training year')
+          const format = url.searchParams.get('archive')
+          if (format === 'pdf') {
+            const file = annualPdf(db.annual.archive(year))
+            res.writeHead(200, {'Content-Type':'application/pdf',
+              'Content-Disposition':'attachment; filename="ert-training-' + year + '-staging.pdf"'})
+            return res.end(file)
+          }
+          return send(res,200,format === 'json' ? db.annual.archive(year) : db.annual.view(year,today))
+        }
+        if (req.method === 'POST') {
+          const input = await body(req)
+          if (!safeId.test(input.vesselId ?? '') || !operation.test(input.operationId ?? '') ||
+              !Number.isSafeInteger(input.version) || !input.data ||
+              typeof input.data !== 'object' || Array.isArray(input.data)) throw new Fault(422,'Scheduling fields are incomplete')
+          return send(res,200,db.annual.command(actor,input,today))
+        }
+      }
       if (path === '/api/v1/owner/equipment') {
         if (actor.role !== 'owner' || !db) throw new Fault(403, 'Synthetic owner equipment access required')
         if (req.method === 'GET') return send(res, 200, {assets:db.equipment.list(), categories, locations})
@@ -189,9 +216,12 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return send(res, 200, db.command(actor, data, today))
       }
       if (req.method !== 'GET') throw new Fault(404, 'Operation unavailable')
-      const list = async () => (await snapshot()).jobs
+      const list = async () => {
+        const {jobs} = await snapshot()
+        return yearProjection(db ? jobs : jobs.map(job => ({...job,sourceConfirmationUnknown:true})),today)
+      }
       if (path === '/api/v1/jobs') {
-        return send(res, 200, (await list()).filter(job => visible(actor, job, today)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; return view }))
+        return send(res, 200, (await list()).filter(job => visible(actor, job, today)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; if (job.historical !== undefined) Object.assign(view,{historical:job.historical,flags:job.flags}); return view }))
       }
       if (path === '/api/v1/owner/reconciliation') {
         if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
@@ -200,7 +230,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (path === '/api/v1/owner/queue') {
         if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
         const jobs = await list()
-        return send(res, 200, {open: jobs.filter(job => job.status !== 'completed').length,
+        return send(res, 200, {open: jobs.filter(job => !job.historical).length,
           equipment: jobs.reduce((total, job) => total + (job.equipment?.length ?? 0), 0),
           expenses: jobs.reduce((total, job) => total + (job.expenses?.length ?? 0), 0)})
       }

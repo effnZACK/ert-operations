@@ -7,7 +7,7 @@ export class Fault extends Error {
 
 export const jobFields = [
   'id', 'vessel', 'fleetId', 'vesselId', 'crew', 'startsOn', 'endsOn',
-  'status', 'instructorId', 'version', 'year', 'completedOn'
+  'status', 'instructorId', 'version', 'year', 'completedOn', 'annualCycle'
 ]
 
 export function publicJob(job) {

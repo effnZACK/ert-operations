@@ -193,7 +193,7 @@ async function renderDrafts() {
 
 async function equipmentInventory() {
   const data = await get('/api/v1/owner/equipment')
-  $('job-workspace').hidden = true
+  showPanel('equipment-panel')
   const panel = $('equipment-panel')
   panel.hidden = false
   const search = node('input')
@@ -247,14 +247,119 @@ async function equipmentInventory() {
   list()
 }
 
+const scheduleFlags = {unconfirmed:'Dates unconfirmed', outdated:'Outdated rotation', missing_dates:'Dates missing',
+  revision_pending:'Revision awaiting approval'}
+const cycleNames = {tentative:'Tentative', confirmed:'Confirmed', revised:'Revised', completed:'Completed'}
+
+function showPanel(id) {
+  for (const panel of ['job-workspace','equipment-panel','annual-panel']) $(panel).hidden = panel !== id
+}
+
+function choice(title, options, value) {
+  const label = field(title,'select','choice',{required:true})
+  for (const option of options) {
+    const entry = node('option',option.name)
+    entry.value = option.id
+    label.lastChild.append(entry)
+  }
+  label.lastChild.value = value ?? options[0]?.id ?? ''
+  return label
+}
+
+async function annualSchedule(selection = {}) {
+  const path = '/api/v1/owner/scheduling'
+  const data = await get(path + (selection.year ? '?year=' + encodeURIComponent(selection.year) : ''))
+  showPanel('annual-panel')
+  const panel = $('annual-panel')
+  const vessel = data.vessels.find(row => row.vesselId === selection.vesselId) ?? data.vessels[0]
+  if (!vessel) return panel.replaceChildren(node('h2','Annual scheduling'),node('p','No vessels are available.'))
+  const cohort = selection.cohort ?? 'A'
+  const cycle = data.cycles.find(row => row.vesselId === vessel.vesselId && row.cohort === cohort)
+  const yearChoice = field('Training year','input','year',{type:'number',min:2000,max:data.activeYear,value:data.year,required:true})
+  const vesselChoice = choice('Vessel',data.vessels.map(({vesselId,vessel}) => ({id:vesselId,name:vessel})),vessel.vesselId)
+  const crewChoice = choice('Annual training cycle',[{id:'A',name:'Crew A'},{id:'B',name:'Crew B'}],cohort)
+  const filters = node('form')
+  const submitFilters = node('button','Open cycle')
+  filters.append(yearChoice,vesselChoice,crewChoice,submitFilters)
+  filters.addEventListener('submit', event => {
+    event.preventDefault()
+    annualSchedule({year:Number(yearChoice.lastChild.value),vesselId:vesselChoice.lastChild.value,
+      cohort:crewChoice.lastChild.value}).catch(error => say(error.message))
+  })
+  panel.replaceChildren(node('h2','Annual scheduling'),filters,
+    node('h3',vessel.vessel + ' · Crew ' + cohort + ' · ' + data.year),
+    node('p',(cycleNames[cycle?.status] ?? 'Awaiting current rotation dates') +
+      (cycle?.startsOn ? ' · ' + cycle.startsOn + ' to ' + cycle.endsOn : '')))
+  for (const flag of cycle?.flags ?? []) panel.append(node('p',scheduleFlags[flag]))
+  const crewA = cohort === 'B' && data.cycles.find(row => row.vesselId === vessel.vesselId && row.cohort === 'A')
+  if (crewA) panel.append(node('p','Crew A this year · ' + cycleNames[crewA.status] +
+    (crewA.startsOn ? ' · ' + crewA.startsOn + ' to ' + crewA.endsOn : '') +
+    (crewA.flags.length ? ' · ' + crewA.flags.map(flag=>scheduleFlags[flag]).join(' · ') : '')))
+  const archive = node('a','Download annual PDF')
+  archive.href = path + '?year=' + data.year + '&archive=pdf'
+  const structured = node('a','Download structured history')
+  structured.href = path + '?year=' + data.year + '&archive=json'
+  structured.download = 'ert-training-' + data.year + '.json'
+  const links = node('div')
+  links.className = 'actions'
+  links.append(archive,structured)
+  panel.append(links)
+  if (data.year !== data.activeYear || cycle?.status === 'completed') return
+  const save = action => async fields => {
+    try {
+      await get(path,{action,year:data.year,vesselId:vessel.vesselId,cohort,version:cycle?.version ?? 0,
+        operationId:crypto.randomUUID(),data:fields})
+    } catch (error) {
+      if (error.status === 409) await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort})
+      throw error
+    }
+    await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort})
+    await refresh()
+    say('Schedule saved.')
+  }
+  const dates = () => [
+    field('Rotation starts','input','startsOn',{type:'date',required:true,value:cycle?.proposed?.startsOn ?? cycle?.startsOn ?? ''}),
+    field('Rotation ends','input','endsOn',{type:'date',required:true,value:cycle?.proposed?.endsOn ?? cycle?.endsOn ?? ''})
+  ]
+  if (cycle?.request) {
+    panel.append(node('p',cycle.request.contact + ' · ' +
+      (cycle.request.status === 'reply_recorded' ? 'Reply recorded' : 'Awaiting reply')),
+    field('Request text to share','textarea','contactMessage',{readOnly:true,value:cycle.request.text}))
+  }
+  panel.append(
+    form('Prepare a request for rotation dates',[
+      select('Contact type','contactKind',['vessel','fleet']),
+      field('Contact name','input','contact',{required:true,maxLength:100,value:cycle?.request?.contact ?? ''})
+    ],save('request_dates')),
+    form('Record tentative dates', dates(),save('record_dates')),
+    form(cycle?.confirmation ? 'Approve a schedule revision' : 'Confirm rotation dates',[
+      ...dates(),field('Confirmation source','input','source',{required:true,maxLength:120,
+        value:cycle?.request?.contact ?? cycle?.confirmation?.source ?? ''})
+    ],save('confirm_dates'))
+  )
+  if (vessel.instructors.length) {
+    const instructor = choice('Instructor',vessel.instructors,cycle?.instructorId)
+    instructor.lastChild.name = 'instructorId'
+    panel.append(form('Assign instructor',[instructor],save('assign')))
+  }
+  const jobs = data.training.filter(job => job.vesselId === vessel.vesselId && job.crew === cohort + ' Crew')
+  if (cycle?.confirmation && jobs.length) {
+    const completion = choice('Training completion',jobs.map(job => ({id:job.id,name:'Completed ' + job.completedOn})))
+    completion.lastChild.name = 'jobId'
+    panel.append(form('Close the annual cycle',[completion],save('complete_cycle')))
+  }
+}
+
 async function show(job) {
   opened = job.id
   for (const item of $('jobs').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item.dataset.id === opened))
   const region = $('detail')
   region.replaceChildren(node('h2', job.vessel), node('p', job.crew + ' · ' + (statusNames[job.status] ?? job.status)))
   region.append(node('p', job.startsOn ? job.startsOn + ' to ' + job.endsOn : 'Annual rotation'))
+  if (job.flags?.length) region.append(node('p', job.flags.map(flag => scheduleFlags[flag]).join(' · ')))
   if (job.completedOn) region.append(node('p', 'Completed ' + job.completedOn))
-  if (config.mode !== 'synthetic' || actor.role === 'customer') return
+  if (config.mode !== 'synthetic' || actor.role === 'customer' ||
+      (job.historical && job.year !== Number(today().slice(0,4)))) return
   if (offlinePack) {
     if (job.status === 'in_progress' && job.instructorId === actor.id) {
       region.append(attendanceForm(job, true))
@@ -268,18 +373,18 @@ async function show(job) {
   if (actor.role === 'owner') {
     const queue = await get('/api/v1/owner/queue')
     region.append(node('p', queue.open + ' open jobs · ' + queue.equipment + ' equipment reports · ' + queue.expenses + ' expenses'))
-    if (['assigned','available'].includes(job.status)) {
+    if (!job.annualCycle && ['assigned','available'].includes(job.status)) {
       const names = {'Morgan Reed': 'demo-instructor', 'Alex Scott': 'demo-other'}
       region.append(form('Assign instructor', [select('Instructor', 'instructor', Object.keys(names))],
         data => command(job, 'assign', {instructorId: names[data.instructor]})))
     }
-    if (job.status !== 'completed') {
+    if (!job.annualCycle && job.status !== 'completed') {
       region.append(form('Change schedule', [field('Start', 'input', 'startsOn', {type: 'date', value: job.startsOn ?? ''}),
         field('End', 'input', 'endsOn', {type: 'date', value: job.endsOn ?? ''})],
       data => command(job, 'schedule', {startsOn: data.startsOn || null, endsOn: data.endsOn || null})))
-    } else {
+    } else if (job.status === 'completed') {
       region.append(button('Release summary', () => command(job, 'release', {confirmed: confirm('Release this summary to its approved customer?')})),
-        form('Reopen training', [field('Reason', 'textarea', 'reason', {required:true,maxLength:300})], data => command(job, 'reopen', data)))
+        ...(job.annualCycle ? [] : [form('Reopen training', [field('Reason', 'textarea', 'reason', {required:true,maxLength:300})], data => command(job, 'reopen', data))]))
     }
   }
   if (actor.role === 'instructor') {
@@ -361,13 +466,22 @@ async function openPack() {
 async function refresh() {
   jobs = await get('/api/v1/jobs')
   await renderJobs()
+  const notices = $('schedule-notices')
+  const changes = actor.role === 'instructor' ? await get('/api/v1/scheduling/notices') : []
+  notices.hidden = changes.length === 0
+  notices.replaceChildren(node('h2','Schedule changes'), ...changes.map(change => node('p',
+    change.vessel + ' · Crew ' + change.cohort + ' · ' + (change.assignmentEnded ? 'Assignment ended' :
+      (cycleNames[change.status] ?? change.status) + ' · ' + change.startsOn + ' to ' + change.endsOn))))
 }
 async function renderJobs() {
   const filter = $('job-filter').value
   const query = $('vessel-search').value.trim().toLowerCase()
   const filtered = jobs.filter(job => {
-    const status = filter === 'all' || (filter === 'open' ? job.status !== 'completed' :
-      filter === 'assigned' ? ['assigned','in_progress'].includes(job.status) : job.status === filter)
+    const status = filter === 'all' ||
+      (filter === 'historical' && job.historical) ||
+      (filter === 'completed' && job.status === 'completed') ||
+      (!job.historical && (filter === 'open' ? job.status !== 'completed' :
+        filter === 'assigned' ? ['assigned','in_progress'].includes(job.status) : job.status === filter))
     return status && (job.vessel + ' ' + job.crew).toLowerCase().includes(query)
   })
   filtered.sort((a, b) => filter === 'completed' ?
@@ -449,11 +563,11 @@ $('sign-out').addEventListener('click', async () => {
   } catch (error) { say(error.message) }
 })
 $('job-tab').addEventListener('click', () => {
-  $('equipment-panel').hidden = true
-  $('job-workspace').hidden = false
+  showPanel('job-workspace')
 })
 $('job-filter').addEventListener('change', () => renderJobs().catch(error => say(error.message)))
 $('vessel-search').addEventListener('input', () => renderJobs().catch(error => say(error.message)))
+$('annual-tab').addEventListener('click', () => annualSchedule().catch(error => say(error.message)))
 $('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))
 addEventListener('online', () => (offlinePack ? boot() : sync().then(renderDrafts)).catch(error => say(error.message)))
 addEventListener('offline', () => say('Offline. Attendance drafts for the open job can be saved on this device.'))

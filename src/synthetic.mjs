@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { allow, Fault, transition } from './domain.mjs'
+import { annualStore } from './annual.mjs'
 import { equipmentStore } from './equipment.mjs'
 
 export const actors = Object.freeze({
@@ -15,7 +16,7 @@ export const actors = Object.freeze({
 
 function seed() {
   const defaults = {
-    crew: 'A Crew', startsOn: null, endsOn: null, claimable: false, released: false,
+    crew: 'A Crew', year: 2026, startsOn: null, endsOn: null, claimable: false, released: false,
     version: 1, attendance: [], equipment: [], expenses: [], documents: [],
     customerId: 'north-customer', fleetId: 'demo-north'
   }
@@ -65,8 +66,18 @@ export function syntheticStore(path) {
       throw error
     }
   }
+  const list = () => db.prepare('SELECT record FROM jobs ORDER BY id').all().map(row => JSON.parse(row.record))
+  const annual = annualStore(db, transact, hash, list, id => id ? actors[id] : Object.values(actors), job => {
+    db.prepare('INSERT INTO jobs VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record=excluded.record')
+      .run(job.id,JSON.stringify(job))
+  })
+  for (const job of list()) {
+    if (job.status === 'completed' && job.completedOn && !annual.hasCompletion(job.id)) {
+      annual.recordCompletion(job,job.instructorId,job.completedOn)
+    }
+  }
   return {
-    list: () => db.prepare('SELECT record FROM jobs ORDER BY id').all().map(row => JSON.parse(row.record)),
+    list, annual,
     close: () => db.close(),
     equipment: equipmentStore(db, transact, hash),
     command(actor, request, today) {
@@ -83,8 +94,16 @@ export function syntheticStore(path) {
           if (receipt.fingerprint !== fingerprint) throw new Fault(409, 'Operation ID already used')
           return {jobId: receipt.job, version: receipt.version, replayed: true}
         }
+        if (job.year !== Number(today.slice(0,4))) throw new Fault(409,'Training from a prior year is historical')
+        if (action === 'schedule' && [data.startsOn,data.endsOn].some(value => value && !String(value).startsWith(String(job.year) + '-'))) {
+          throw new Fault(422,'Use rotation dates from this training year')
+        }
         if (job.version !== version) throw new Fault(409, 'Job changed. Review the latest version before retrying.')
+        if (job.annualCycle && ['assign','schedule','reopen'].includes(action)) {
+          throw new Fault(409, 'Use the annual schedule or a reviewed history correction')
+        }
         transition(job, actor, action, data, today, id => actors[id])
+        if (action === 'complete') annual.recordCompletion(job,actor.id,today)
         db.prepare('UPDATE jobs SET record = ? WHERE id = ?').run(JSON.stringify(job), jobId)
         db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)').run(actor.id, operationId, fingerprint, jobId, job.version)
         return {jobId, version: job.version, replayed: false}

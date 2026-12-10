@@ -24,15 +24,17 @@
     </form>
   </section>
   <div id="workspace" hidden>
-    <div class="intro"><h1>Vessel jobs</h1><p id="identity"></p><div class="actions" id="owner-tools" hidden><button type="button" id="job-tab">Vessel jobs</button><button type="button" id="equipment-tab">Equipment</button></div></div>
+    <div class="intro"><h1>Vessel jobs</h1><p id="identity"></p><div class="actions" id="owner-tools" hidden><button type="button" id="job-tab">Vessel jobs</button><button type="button" id="equipment-tab">Equipment</button><button type="button" id="annual-tab">Annual scheduling</button></div></div>
+    <section class="panel" id="schedule-notices" hidden aria-label="Schedule changes"></section>
     <div id="job-workspace" class="workspace">
       <section><h2>Schedule</h2><label for="job-filter">Show</label>
-        <select id="job-filter"><option value="open">Open jobs</option><option value="assigned">Assigned</option><option value="available">Available</option><option value="completed">Completed</option><option value="all">All jobs</option></select>
+        <select id="job-filter"><option value="open">Open jobs</option><option value="assigned">Assigned</option><option value="available">Available</option><option value="completed">Completed</option><option value="historical">History</option><option value="all">All jobs</option></select>
         <label for="vessel-search">Find a vessel</label><input id="vessel-search" type="search" placeholder="Vessel name or crew">
         <div id="jobs" class="job-list"></div></section>
       <section id="detail" class="panel" aria-label="Selected vessel job"><p>Select a job to see its next steps.</p></section>
     </div>
     <section class="panel" id="equipment-panel" hidden aria-label="Owner equipment"></section>
+    <section class="panel" id="annual-panel" hidden aria-label="Annual scheduling"></section>
   </div>
 </main>
 </body></html>
