@@ -28,7 +28,15 @@ Use the administrator tool to inspect each list's application permissions first.
 }
 ```
 
-The documented creation endpoint is `POST /beta/sites/{siteId}/lists/{listId}/permissions`. Prefer an existing approved admin tool for the one-time grant. Capture each resulting permission ID and verify existing effective access. Use the stable v1.0 items API for runtime reads. Microsoft references [Selected permissions](https://learn.microsoft.com/graph/permissions-selected-overview) and [create list permission](https://learn.microsoft.com/graph/api/list-post-permissions?view=graph-rest-beta).
+The documented creation endpoint is `POST /v1.0/sites/{siteId}/lists/{listId}/permissions`. Prefer an existing approved admin tool for the one-time grant. Capture each resulting permission ID and verify existing effective access. Use the stable v1.0 items API for runtime reads. Microsoft references [Selected permissions](https://learn.microsoft.com/graph/permissions-selected-overview) and [create list permission](https://learn.microsoft.com/graph/api/list-post-permissions?view=graph-rest-1.0).
+
+### Run the grant helper from an approved administrator workstation
+
+Run `node scripts/staging-list-grants.mjs` for a no-network plan. Start with an existing authorized site-scoped administrator client. Open a short-lived Graph admin session and supply its token locally as `ERT_GRANT_ADMIN_TOKEN` using your approved credential mechanism. Do not paste the token into chat, a GitHub issue, a command argument, or shell history. Do not use the runtime reader or request admin scopes on it.
+
+Run `node scripts/staging-list-grants.mjs inspect` first. If the admin connection cannot inspect the four targets, stop there. With the recorded Power Apps and instructor baseline confirmed, run `node scripts/staging-list-grants.mjs grant boats`. Compare existing effective user and group permissions before taking the next list. Repeat the same sequence with `rotations`, `completion`, and `fleet`. The helper checks out-of-pattern grants, records the resulting permission ID and avoids creating a second matching grant. The human access comparison remains a separate SharePoint check.
+
+If a suitably scoped admin client does not exist, Microsoft documents `Sites.Selected` plus the Owner role on the two sites for a grant manager. An existing authorized site-permission administrator must bootstrap those roles. The Graph site-grant endpoint requires `Sites.FullControl.All` on that bootstrap client. The documented direct list-grant endpoint also lists delegated `Sites.ReadWrite.All`. Either tenant-wide delegated authorization would be a separate, temporary administrative decision. Neither is part of the approved application runtime permissions. [Microsoft site-grant documentation](https://learn.microsoft.com/graph/api/site-post-permissions?view=graph-rest-1.0)
 
 ## 2. Bind staging identities and credentials
 

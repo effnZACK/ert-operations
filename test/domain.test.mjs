@@ -367,3 +367,32 @@ test('separate Entra certificate credentials sign short-lived assertions without
     assert.notEqual(decoded(getFields().client_assertion.split('.')[1]).jti,claims.jti)
   } finally { rmSync(folder,{recursive:true,force:true}) }
 })
+
+test('grant helper pins the ERT reader, role and four approved lists', async () => {
+  const {stagingListGrants} = await import('../scripts/staging-list-grants.mjs')
+  const plan = await stagingListGrants([],null,()=>assert.fail('plan must run offline'))
+  assert.equal(plan.length,4)
+  assert.equal(new Set(plan.map(row=>row.site)).size,2)
+  assert.ok(plan.every(row=>row.role==='read'))
+  await assert.rejects(stagingListGrants(['grant','other'],'fixture'),/Use no arguments/)
+  const calls = []
+  let granted = false
+  const {site,id,reader} = plan[0]
+  const permission = {id:'fixture-read',roles:['read'],grantedToV2:{application:{id:reader}}}
+  const request = async (url, options) => {
+    assert.equal(url,'https://graph.microsoft.com/v1.0/sites/'+site+'/lists/'+id+'/permissions')
+    assert.equal(options.redirect,'error')
+    calls.push(options.method)
+    if (options.method==='GET') return Response.json({value:granted?[permission]:[]})
+    assert.deepEqual(JSON.parse(options.body),{roles:['read'],grantedToV2:{application:{id:reader}}})
+    granted = true
+    return Response.json(permission,{status:201})
+  }
+  assert.equal((await stagingListGrants(['grant','boats'],'fixture',request)).status,'created and verified')
+  assert.equal((await stagingListGrants(['grant','boats'],'fixture',request)).status,'already granted')
+  assert.deepEqual(calls,['GET','POST','GET','GET'])
+  await assert.rejects(stagingListGrants(['grant','boats'],'fixture',async ()=>
+    Response.json({value:[{...permission,roles:['write']}]})),/unexpected grant/)
+  await assert.rejects(stagingListGrants(['grant','boats'],'fixture',async ()=>
+    Response.json({value:[], '@odata.nextLink':'https://other.example'})),/listing is incomplete/)
+})
