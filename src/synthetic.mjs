@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { allow, Fault, transition } from './domain.mjs'
+import { equipmentStore } from './equipment.mjs'
 
 export const actors = Object.freeze({
   'demo-owner': {id: 'demo-owner', name: 'ERT Owner', role: 'owner', scopes: []},
@@ -52,14 +53,26 @@ export function syntheticStore(path) {
   const put = db.prepare('INSERT OR IGNORE INTO jobs VALUES (?, ?)')
   for (const job of seed()) put.run(job.id, JSON.stringify(job))
   const read = db.prepare('SELECT record FROM jobs WHERE id = ?')
+  const hash = value => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex')
+  function transact(run) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const value = run()
+      db.exec('COMMIT')
+      return value
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
   return {
     list: () => db.prepare('SELECT record FROM jobs ORDER BY id').all().map(row => JSON.parse(row.record)),
     close: () => db.close(),
+    equipment: equipmentStore(db, transact, hash),
     command(actor, request, today) {
       const {jobId, action, data, version, operationId} = request
-      const fingerprint = createHash('sha256').update(JSON.stringify(canonical({jobId, action, data, version}))).digest('hex')
-      db.exec('BEGIN IMMEDIATE')
-      try {
+      const fingerprint = hash({jobId, action, data, version})
+      return transact(() => {
         const row = read.get(jobId)
         if (!row) throw new Fault(404, 'Job unavailable')
         const job = JSON.parse(row.record)
@@ -68,19 +81,14 @@ export function syntheticStore(path) {
         const receipt = db.prepare('SELECT * FROM receipts WHERE actor = ? AND operation = ?').get(actor.id, operationId)
         if (receipt) {
           if (receipt.fingerprint !== fingerprint) throw new Fault(409, 'Operation ID already used')
-          db.exec('COMMIT')
           return {jobId: receipt.job, version: receipt.version, replayed: true}
         }
         if (job.version !== version) throw new Fault(409, 'Job changed. Review the latest version before retrying.')
         transition(job, actor, action, data, today, id => actors[id])
         db.prepare('UPDATE jobs SET record = ? WHERE id = ?').run(JSON.stringify(job), jobId)
         db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)').run(actor.id, operationId, fingerprint, jobId, job.version)
-        db.exec('COMMIT')
         return {jobId, version: job.version, replayed: false}
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
+      })
     }
   }
 }

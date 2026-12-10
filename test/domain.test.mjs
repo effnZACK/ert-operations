@@ -113,3 +113,22 @@ test('Graph only reads configured lists, joins IDs and rejects foreign paginatio
   })
   await assert.rejects(foreign(), {status:502})
 })
+
+test('owner equipment preserves leading zeros and changes location and history exactly once', () => {
+  const store = syntheticStore(':memory:')
+  const assetId = 'asset-101'
+  assert.equal(store.equipment.list()[0].barcode, '000101')
+  const move = {assetId, version:1, action:'move', operationId:randomUUID(), data:{destination:'Toledo Warehouse'}}
+  assert.throws(() => store.equipment.command(instructor, move, date), {status:403})
+  assert.equal(store.equipment.command(owner, move, date).replayed, false)
+  assert.equal(store.equipment.command(owner, move, date).replayed, true)
+  const asset = store.equipment.list()[0]
+  assert.equal(asset.location,'Toledo Warehouse')
+  assert.deepEqual(asset.history.map(row => [row.from,row.to]),[['Training storage','Toledo Warehouse']])
+  assert.throws(() => store.equipment.command(owner,{...move,operationId:randomUUID()},date),{status:409})
+  store.equipment.command(owner,{assetId,version:2,action:'inspect_extend',operationId:randomUUID(),data:{}},'2024-02-29')
+  assert.equal(store.equipment.list()[0].expirationDate,'2025-02-28')
+  assert.throws(() => store.equipment.command(owner,{assetId:'new',version:0,action:'create',operationId:randomUUID(),
+    data:{barcode:'000101',title:'Duplicate',category:'Gas monitor',location:'Toledo Warehouse'}},date),{status:409})
+  store.close()
+})

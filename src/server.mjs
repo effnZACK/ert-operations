@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url'
 import {actors, syntheticStore} from './synthetic.mjs'
 import {Fault, publicJob, visible} from './domain.mjs'
 import {createEntra, newToken} from './entra.mjs'
+import {categories, locations} from './equipment.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
 const files = new Map(Object.entries({
@@ -147,6 +148,19 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       const actor = active(sessions, cookie.token)?.actor
       if (!actor) throw new Fault(401, 'Sign in to continue')
       if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name, role: actor.role})
+      if (path === '/api/v1/owner/equipment') {
+        if (actor.role !== 'owner' || !db) throw new Fault(403, 'Synthetic owner equipment access required')
+        if (req.method === 'GET') return send(res, 200, {assets:db.equipment.list(), categories, locations})
+        if (req.method === 'POST') {
+          const data = await body(req)
+          if (!safeId.test(data.assetId ?? '') || !safeId.test(data.action ?? '') ||
+              !operation.test(data.operationId ?? '') || !Number.isSafeInteger(data.version) ||
+              !data.data || typeof data.data !== 'object' || Array.isArray(data.data)) {
+            throw new Fault(422, 'Equipment command fields are incomplete')
+          }
+          return send(res, 200, db.equipment.command(actor, data, today))
+        }
+      }
       if (req.method === 'POST' && path === '/api/v1/commands') {
         if (!db) throw new Fault(403, 'SharePoint connection is read-only')
         const data = await body(req)
@@ -208,5 +222,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, env.ERT_GRAPH_SECRET))
   const server = createServer({mode, origin, local, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
     demoKey: env.ERT_DEMO_KEY, entra, readJobs, revision: env.RENDER_GIT_COMMIT ?? 'local'})
+  process.on('SIGTERM', () => server.close())
   server.listen(port, local ? '127.0.0.1' : '0.0.0.0', () => console.log('ERT server listening on port', port))
 }

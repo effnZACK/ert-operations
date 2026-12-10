@@ -1,16 +1,19 @@
 const storeName = 'training-drafts'
 
-export async function localData(mode, run) {
+export async function localData(mode, run, name = storeName) {
   const db = await new Promise((resolve, reject) => {
-    const request = indexedDB.open('ert-device', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName, {keyPath: 'key'})
+    const request = indexedDB.open('ert-device', 2)
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(storeName)) request.result.createObjectStore(storeName, {keyPath: 'key'})
+      if (!request.result.objectStoreNames.contains('job-packs')) request.result.createObjectStore('job-packs', {keyPath: 'key'})
+    }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
   try {
     return await new Promise((resolve, reject) => {
-      const transaction = db.transaction(storeName, mode)
-      const result = run(transaction.objectStore(storeName))
+      const transaction = db.transaction(name, mode)
+      const result = run(transaction.objectStore(name))
       transaction.oncomplete = () => resolve(result?.result)
       transaction.onerror = () => reject(transaction.error)
       transaction.onabort = () => reject(transaction.error)

@@ -24,11 +24,12 @@
     </form>
   </section>
   <div id="workspace" hidden>
-    <div class="intro"><h1>Vessel jobs</h1><p id="identity"></p></div>
-    <div class="workspace">
+    <div class="intro"><h1>Vessel jobs</h1><p id="identity"></p><div class="actions" id="owner-tools" hidden><button type="button" id="job-tab">Vessel jobs</button><button type="button" id="equipment-tab">Equipment</button></div></div>
+    <div id="job-workspace" class="workspace">
       <section><h2>Schedule</h2><div id="jobs" class="job-list"></div></section>
       <section id="detail" class="panel" aria-label="Selected vessel job"><p>Select a job to see its next steps.</p></section>
     </div>
+    <section class="panel" id="equipment-panel" hidden aria-label="Owner equipment"></section>
   </div>
 </main>
 </body></html>

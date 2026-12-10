@@ -8,6 +8,8 @@ let actor
 let jobs = []
 let opened
 let syncing = false
+let offlinePack = false
+const packKey = 'synthetic-vessel-jobs'
 const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format()
 const say = message => { $('notice').textContent = message }
 
@@ -96,7 +98,7 @@ async function saveAttendance(job, data) {
 }
 
 async function sync() {
-  if (!navigator.onLine || syncing || !actor || config?.mode !== 'synthetic') return
+  if (!navigator.onLine || offlinePack || syncing || !actor || config?.mode !== 'synthetic') return
   syncing = true
   try {
     const rows = await draftsFor(actor.id)
@@ -159,6 +161,62 @@ async function renderDrafts() {
   $('detail').append(section)
 }
 
+async function equipmentInventory() {
+  const data = await get('/api/v1/owner/equipment')
+  $('job-workspace').hidden = true
+  const panel = $('equipment-panel')
+  panel.hidden = false
+  const search = node('input')
+  search.placeholder = 'Search barcode or name'
+  search.setAttribute('aria-label', 'Search equipment')
+  const results = node('div')
+  const item = node('div')
+  const list = () => {
+    const query = search.value.trim().toUpperCase()
+    results.replaceChildren(...data.assets.filter(asset =>
+      asset.barcode.includes(query) || asset.title.toUpperCase().includes(query)
+    ).map(asset => button(asset.title + ' · ' + asset.barcode, () => showAsset(asset))))
+  }
+  search.addEventListener('input', list)
+  async function save(asset, action, values) {
+    await get('/api/v1/owner/equipment', {assetId:asset?.id ?? 'new', version:asset?.version ?? 0,
+      operationId:crypto.randomUUID(), action, data:values})
+    say('Equipment saved.')
+    await equipmentInventory()
+  }
+  function editor(asset) {
+    const category = select('Category', 'category', data.categories)
+    if (asset) category.lastChild.value = asset.category
+    const values = [
+      field('Barcode', 'input', 'barcode', {required:true, value:asset?.barcode ?? ''}),
+      field('Equipment name', 'input', 'title', {required:true, value:asset?.title ?? ''}),
+      category,
+      field('Inspection date', 'input', 'inspectionDate', {type:'date', value:asset?.inspectionDate ?? ''}),
+      field('Expiration date', 'input', 'expirationDate', {type:'date', value:asset?.expirationDate ?? ''}),
+      field('Notes', 'textarea', 'notes', {value:asset?.notes ?? ''})
+    ]
+    if (!asset) values.push(select('Location', 'location', data.locations))
+    return form(asset ? 'Edit equipment' : 'Add equipment', values, updated => save(asset, asset ? 'edit' : 'create', updated))
+  }
+  function showAsset(asset) {
+    const controls = node('div')
+    controls.className = 'actions'
+    controls.append(button('Inspect only', () => save(asset, 'inspect', {})),
+      button('Inspect and extend one year', () => save(asset, 'inspect_extend', {})))
+    const move = form('Move equipment', [
+      select('Destination', 'destination', data.locations.filter(place => place !== asset.location)),
+      field('Move notes', 'input', 'notes', {maxLength:700})], values => save(asset,'move',values))
+    const history = node('ul')
+    for (const event of asset.history) history.append(node('li', event.date + ' · ' + event.from + ' → ' + event.to +
+      (event.notes ? ' · ' + event.notes : '')))
+    item.replaceChildren(node('h2', asset.title), node('p', asset.location + ' · ' + asset.category),
+      node('p','Inspection ' + (asset.inspectionDate ?? 'unset') + ' · Expiration ' + (asset.expirationDate ?? 'unset')),
+      controls, editor(asset), move, node('h3','Movement history'), history)
+  }
+  panel.replaceChildren(node('h2', 'Equipment'), search, results, editor(null), item)
+  list()
+}
+
 async function show(job) {
   opened = job.id
   for (const item of $('jobs').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item.dataset.id === opened))
@@ -166,6 +224,18 @@ async function show(job) {
   region.replaceChildren(node('h2', job.vessel), node('p', job.crew + ' · ' + (statusNames[job.status] ?? job.status)))
   region.append(node('p', job.startsOn ? job.startsOn + ' to ' + job.endsOn : 'Annual rotation'))
   if (config.mode !== 'synthetic' || actor.role === 'customer') return
+  if (offlinePack) {
+    if (job.status === 'in_progress' && job.instructorId === actor.id) {
+      region.append(form('Record offline attendance', [select('Class','className',classes),
+        field('Session date','input','sessionDate',{type:'date',required:true,value:today()}),
+        field('Attendance count','input','attendees',{type:'number',min:0,max:500,required:true})], data => saveAttendance(job,data)))
+    }
+    await renderDrafts()
+    return
+  }
+  if (actor.role === 'instructor' && job.instructorId === actor.id && job.status === 'in_progress') {
+    region.append(button('Download job for offline practice', () => packJob(job)))
+  }
   if (actor.role === 'owner') {
     const queue = await get('/api/v1/owner/queue')
     region.append(node('p', queue.open + ' open jobs · ' + queue.equipment + ' equipment reports · ' + queue.expenses + ' expenses'))
@@ -232,8 +302,37 @@ async function show(job) {
   await renderDrafts()
 }
 
+async function packJob(job) {
+  const view = {id:job.id, vessel:job.vessel, crew:job.crew, status:job.status, instructorId:actor.id,
+    startsOn:job.startsOn, endsOn:job.endsOn, version:job.version}
+  await localData('readwrite', store => store.put({key:packKey, actorId:actor.id, job:view,
+    expires:Date.now()+72*60*60*1000}), 'job-packs')
+  say('Synthetic job downloaded. You can reopen it offline on this device.')
+}
+
+async function openPack() {
+  const pack = await localData('readonly', store => store.get(packKey), 'job-packs')
+  if (!pack || pack.expires <= Date.now() || !pack.actorId.startsWith('demo-')) {
+    say('Connect to load your jobs. There is no valid offline practice pack on this device.')
+    return
+  }
+  offlinePack = true
+  config = {mode:'synthetic'}
+  actor = {id:pack.actorId, role:'instructor'}
+  jobs = [pack.job]
+  opened = pack.job.id
+  $('login').hidden = true
+  $('workspace').hidden = false
+  $('identity').textContent = 'Synthetic offline practice pack'
+  say('Offline. Only this downloaded practice job is available.')
+  await renderJobs()
+}
+
 async function refresh() {
   jobs = await get('/api/v1/jobs')
+  await renderJobs()
+}
+async function renderJobs() {
   jobs.sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed') || (a.startsOn ?? '').localeCompare(b.startsOn ?? ''))
   $('jobs').replaceChildren(...jobs.map(job => {
     const entry = button('', () => show(job))
@@ -258,9 +357,19 @@ async function boot() {
     $('login').hidden = false
     $('workspace').hidden = true
     if (config.mode === 'locked') say('Staging is waiting for its identity and SharePoint settings.')
+    if (config.mode !== 'synthetic') await localData('readwrite', store => store.clear(), 'job-packs').catch(() => {})
     return
   }
+  offlinePack = false
   $('sign-out').hidden = false
+  $('owner-tools').hidden = config.mode !== 'synthetic' || actor.role !== 'owner'
+  await localData('readwrite', store => {
+    const found = store.get(packKey)
+    found.onsuccess = () => {
+      if (found.result && (found.result.actorId !== actor.id || found.result.expires <= Date.now())) store.delete(packKey)
+    }
+    return found
+  }, 'job-packs').catch(() => {})
   $('login').hidden = true
   $('workspace').hidden = false
   $('identity').textContent = actor.name + (config.mode === 'synthetic' ? ' · Synthetic staging' : ' · SharePoint read-only')
@@ -293,11 +402,22 @@ $('sign-out').addEventListener('click', async () => {
     const unsent = await draftsFor(actor.id).catch(() => [])
     if (unsent.length && !confirm('Signing out will discard unsent attendance drafts on this device. Continue?')) return
     await get('/auth/logout', {})
-    await localData('readwrite', store => store.clear()).catch(() => {})
+    await Promise.allSettled([localData('readwrite', store => store.clear()),
+      localData('readwrite', store => store.clear(), 'job-packs')])
     location.reload()
   } catch (error) { say(error.message) }
 })
-addEventListener('online', () => sync().then(renderDrafts).catch(error => say(error.message)))
+$('job-tab').addEventListener('click', () => {
+  $('equipment-panel').hidden = true
+  $('job-workspace').hidden = false
+})
+$('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))
+addEventListener('online', () => (offlinePack ? boot() : sync().then(renderDrafts)).catch(error => say(error.message)))
 addEventListener('offline', () => say('Offline. Attendance drafts for the open job can be saved on this device.'))
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
-boot().catch(() => say('Open the workspace while connected to load your authorized jobs.'))
+boot().catch(async () => {
+  if (!navigator.onLine) {
+    try { await openPack(); return } catch {}
+  }
+  say('Open the workspace while connected to load your authorized jobs.')
+})

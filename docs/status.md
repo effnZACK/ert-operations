@@ -9,6 +9,6 @@
 | ERT-05 | Synthetic intake plus CSV and document metadata. Attachment, roster and workbook parity open |
 | ERT-06 | Synthetic owner queue and actions implemented. Command Center bridge open |
 | ERT-07 | Pending hosted identity, device tests, independent review and owner gate |
-| ERT-08 | Open |
+| ERT-08 | Synthetic owner asset editing, inspection, movement and history. Camera scan and SharePoint parity remain open. |
 | ERT-09 | Integration contracts and protection documented. Verified live parity open |
 | ERT-10 | Synthetic approved summary scope. Customer portal and public links held |
