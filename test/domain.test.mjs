@@ -418,11 +418,16 @@ test('configured SharePoint control must deny the same token before any approved
     }
     return Response.json({value:[]})
   })
-  assert.equal((await read(date)).issues.outsideListDenied,true)
+  const forbidden = await read(date)
+  assert.equal(forbidden.issues.outsideListDenied,true)
+  assert.equal(forbidden.issues.outsideListStatus,403)
   assert.deepEqual(calls,[cfg.deniedList,cfg.boats,cfg.schedule,cfg.tracker,cfg.fleetAssignments])
   calls.length = 0
+  status = 404
+  assert.equal((await read(date)).issues.outsideListStatus,404)
+  calls.length = 0
   status = 200
-  await assert.rejects(read(date),{status:502})
+  await assert.rejects(read(date),{status:502,message:/Graph HTTP 200/})
   assert.deepEqual(calls,[cfg.deniedList])
   assert.throws(()=>createSharePointReader({...cfg,deniedList:cfg.boats},async ()=>'fixture-token'),/outside the approved bindings/)
 })

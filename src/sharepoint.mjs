@@ -149,6 +149,7 @@ export function createSharePointReader(config, getToken, request = fetch) {
   }
   return async function snapshot(today) {
     const token = await getToken()
+    let controlStatus
     if (controlList) {
       const control = new URL('sites/' + config.site + '/lists/' + controlList + '/items',base)
       control.searchParams.set('$select','id')
@@ -157,11 +158,14 @@ export function createSharePointReader(config, getToken, request = fetch) {
         headers:{Authorization:'Bearer ' + token},redirect:'error',signal:AbortSignal.timeout(8000)
       })
       await response.body?.cancel()
-      if (response.status !== 403) throw new Fault(502,'SharePoint could not verify the reader access boundary')
+      controlStatus = response.status
+      if (![403,404].includes(controlStatus)) {
+        throw new Fault(502,'SharePoint could not verify the reader access boundary (Graph HTTP ' + controlStatus + ')')
+      }
     }
     const pairs = await Promise.all(Object.keys(listFields).map(async name => [name, await list(name, token)]))
     const result = reconcileTraining(Object.fromEntries(pairs), crosswalk, grants, today)
-    if (controlList) result.issues.outsideListDenied = true
+    if (controlStatus) Object.assign(result.issues,{outsideListDenied:true,outsideListStatus:controlStatus})
     return result
   }
 }
