@@ -304,7 +304,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     tenant: env.ERT_ENTRA_TENANT, clientId: env.ERT_ENTRA_CLIENT, credential:credential('ERT_ENTRA'),
     mapping: JSON.parse(env.ERT_ENTRA_ACTORS ?? '{}'), origin
   })
-  const readJobs = mode === 'sharepoint_readonly' && createSharePointReader({...JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),deniedList:env.ERT_GRAPH_DENIED_LIST},
+  const readJobs = mode === 'sharepoint_readonly' && createSharePointReader({...JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),deniedList:env.ERT_GRAPH_DENIED_LIST,deniedItem:env.ERT_GRAPH_DENIED_ITEM},
     workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, credential('ERT_GRAPH')))
   let deliverArchive
   if (env.ERT_ARCHIVE_MODE) {

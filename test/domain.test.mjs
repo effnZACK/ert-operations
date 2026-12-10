@@ -402,18 +402,18 @@ test('configured SharePoint control must deny the same token before any approved
     equipmentSite:'fixture.sharepoint.com,11111111-1111-1111-1111-111111111111,66666666-6666-6666-6666-666666666666',
     boats:'33333333-3333-3333-3333-333333333333', schedule:'44444444-4444-4444-4444-444444444444',
     tracker:'55555555-5555-5555-5555-555555555555', fleetAssignments:'77777777-7777-7777-7777-777777777777',
-    deniedList:'88888888-8888-8888-8888-888888888888'}
+    deniedList:'88888888-8888-8888-8888-888888888888',deniedItem:'1'}
   const calls = []
   let status = 403
   const read = createSharePointReader(cfg,async ()=>'fixture-token',async (url,options)=>{
     assert.equal(url.origin,'https://graph.microsoft.com')
     assert.equal(options.headers.Authorization,'Bearer fixture-token')
     assert.equal(options.redirect,'error')
-    const id = url.pathname.split('/').at(-2)
+    const [, , , , , id, , item] = url.pathname.split('/')
     calls.push(id)
     if(id === cfg.deniedList) {
+      assert.equal(item,cfg.deniedItem)
       assert.equal(url.searchParams.get('$select'),'id')
-      assert.equal(url.searchParams.get('$top'),'1')
       return new Response(null,{status})
     }
     return Response.json({value:[]})
@@ -429,5 +429,5 @@ test('configured SharePoint control must deny the same token before any approved
   status = 200
   await assert.rejects(read(date),{status:502,message:/Graph HTTP 200/})
   assert.deepEqual(calls,[cfg.deniedList])
-  assert.throws(()=>createSharePointReader({...cfg,deniedList:cfg.boats},async ()=>'fixture-token'),/outside the approved bindings/)
+  assert.throws(()=>createSharePointReader({...cfg,deniedList:cfg.boats},async ()=>'fixture-token'),/outside the approved SharePoint bindings/)
 })

@@ -104,9 +104,10 @@ export function createSharePointReader(config, getToken, request = fetch) {
     throw new Error('Set explicit training and equipment sites and four SharePoint list bindings')
   }
   const controlList = config.deniedList
-  if (controlList && (!guid.test(controlList) ||
+  const controlItem = sourceId(config.deniedItem)
+  if (controlList && (!guid.test(controlList) || !controlItem ||
       Object.keys(listFields).some(binding => config[binding].toLowerCase() === controlList.toLowerCase()))) {
-    throw new Error('The denied SharePoint list must be outside the approved bindings')
+    throw new Error('Configure a known denied item outside the approved SharePoint bindings')
   }
   const crosswalk = config.vesselLocations ?? {}
   const grants = config.rotationAssignments ?? {}
@@ -151,9 +152,8 @@ export function createSharePointReader(config, getToken, request = fetch) {
     const token = await getToken()
     let controlStatus
     if (controlList) {
-      const control = new URL('sites/' + config.site + '/lists/' + controlList + '/items',base)
+      const control = new URL('sites/' + config.site + '/lists/' + controlList + '/items/' + controlItem,base)
       control.searchParams.set('$select','id')
-      control.searchParams.set('$top','1')
       const response = await request(control,{
         headers:{Authorization:'Bearer ' + token},redirect:'error',signal:AbortSignal.timeout(8000)
       })
