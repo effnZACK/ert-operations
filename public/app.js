@@ -261,6 +261,7 @@ function showPanel(id) {
 
 function choice(title, options, value) {
   const label = field(title,'select','choice',{required:true})
+  label.lastChild.setAttribute('aria-label',title)
   for (const option of options) {
     const entry = node('option',option.name)
     entry.value = option.id

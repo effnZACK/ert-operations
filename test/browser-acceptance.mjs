@@ -72,6 +72,7 @@ try {
   await boat.getByRole('button',{name:/Crew A/}).click()
   await phone.getByRole('button',{name:'Start training'}).click()
   await phone.getByRole('button',{name:'Mark pending'}).click()
+  await boat.locator(':scope > p').getByText('Pending',{exact:true}).waitFor()
   await phone.getByRole('button',{name:'Download job for offline practice'}).click()
   await phone.getByText(/Synthetic job downloaded/).waitFor()
   await phone.reload()
