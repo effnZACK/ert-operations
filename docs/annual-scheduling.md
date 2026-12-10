@@ -37,9 +37,9 @@ An instructor assigned to a 2027 vessel can suggest Crew B dates once verified C
 
 ### Owner planning drafts on Microsoft staging
 
-The signed owner can select a boat, enter both crew windows and save in the same browser. Leave both fields blank for a crew to omit or clear its draft. Download the draft CSV to retain a portable copy by BoatMaster ID. Drafts are stored in the browser profile, separated by the signed Microsoft account, and survive reloading and normal sign-out. Clearing site data removes them. A signed owner session and the live read-only roster are required to open the editor. Draft dates do not change current availability, send notices, or appear in training archives or Command Center.
+The signed owner can select a vessel and save either or both draft date windows. Leave both fields blank for a crew to omit or clear its draft. Download the draft CSV for a portable copy by BoatMaster ID. With the restricted staging blob configured, drafts persist across signed-in devices. Otherwise drafts stay in the browser profile for the signed account until site data is cleared. A signed owner session and the live read-only roster are required to open the editor. Draft dates do not change current availability, send notices, or appear in training archives or Command Center.
 
-Deployment keeps Microsoft staging read-only at the shared API. Operational publishing and cross-device editing still require a durable, separately authorized write path with a verified migration. The CSV is a planning handoff and does not automatically import or publish to SharePoint.
+Deployment keeps Microsoft staging read-only at the shared API. Operational publishing requires a separately authorized write path and a verified migration. The CSV is a planning handoff and does not automatically import or publish to SharePoint.
 
 ## 2027 Crew Sequence
 
