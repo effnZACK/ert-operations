@@ -171,7 +171,10 @@ test('Entra code exchange binds PKCE, token nonce and immutable object assignmen
   const clientId = '20000000-0000-0000-0000-000000000000'
   const oid = '30000000-0000-0000-0000-000000000000'
   const allowed = {id:'assigned',role:'instructor',scopes:[{fleetId:'fleet-fixture',vesselId:'8'}]}
-  const conf = {tenant,clientId,clientSecret:'fixture-only',origin:'https://ert.example.com',mapping:{[oid]:allowed}}
+  const ownerOid = '50000000-0000-0000-0000-000000000000'
+  const signedOwner = {id:'owner',role:'owner',scopes:[]}
+  const conf = {tenant,clientId,clientSecret:'fixture-only',origin:'https://ert.example.com',
+    mapping:{[oid]:allowed,[ownerOid]:signedOwner}}
   const key = {...publicKey.export({format:'jwk'}),kid:'fixture',use:'sig'}
   let transaction
   const entra = createEntra(conf, async (url, options) => {
@@ -179,7 +182,9 @@ test('Entra code exchange binds PKCE, token nonce and immutable object assignmen
     assert.equal(options.body.get('redirect_uri'),'https://ert.example.com/auth/callback')
     assert.equal(options.body.get('code_verifier'),transaction.verifier)
     const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-    const actualOid = options.body.get('code') === 'unknown-actor' ? '40000000-0000-0000-0000-000000000000' : oid
+    const code = options.body.get('code')
+    const actualOid = code === 'unknown-actor' ? '40000000-0000-0000-0000-000000000000' :
+      code === 'owner-code' ? ownerOid : oid
     const now = Math.floor(Date.now()/1000)
     const raw = encode({alg:'RS256',kid:'fixture'}) + '.' + encode({
       iss:'https://login.microsoftonline.com/'+tenant+'/v2.0',aud:clientId,tid:tenant,
@@ -193,6 +198,10 @@ test('Entra code exchange binds PKCE, token nonce and immutable object assignmen
   assert.equal(link.searchParams.get('code_challenge_method'),'S256')
   assert.equal(link.searchParams.get('state'),transaction.state)
   assert.deepEqual(await entra.finish('test-code',transaction),allowed)
+  const result = await entra.finish('owner-code',transaction)
+  assert.match(result.planningProfile,/^[A-Za-z0-9_-]{43}$/)
+  assert.equal(result.planningProfile,(await entra.finish('owner-code',transaction)).planningProfile)
+  assert.equal(signedOwner.planningProfile,undefined)
   await assert.rejects(entra.finish('unknown-actor',transaction),{status:403})
 })
 

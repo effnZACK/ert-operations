@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
+import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {createServer} from '../src/server.mjs'
 
@@ -95,6 +96,54 @@ try {
   await phone.getByRole('button',{name:'Mark complete'}).click()
   await boat.getByText('Training complete',{exact:true}).waitFor()
   assert.equal((await (await instructor.request.get(jobUrl)).json()).status,'completed')
+  const planning = await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
+  let profile = 'fixture-owner-a'
+  await planning.route('**/api/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    const fixtures = {
+      '/api/v1/config':{mode:'sharepoint_readonly',planningYear:2027},
+      '/api/v1/me':{id:'owner',name:'Owner',role:'owner'},
+      '/api/v1/jobs':[],
+      '/api/v1/scheduling/season':[],
+      '/api/v1/owner/scheduling':{year:2027,activeYear:2027,writable:false,planningProfile:profile,
+        vessels:[{vesselId:'fixture-1',vessel:'Northstar'}],cycles:[]}
+    }
+    assert.equal(route.request().method(),'GET')
+    assert.ok(Object.hasOwn(fixtures,path),path)
+    await route.fulfill({json:fixtures[path]})
+  })
+  await planning.goto(origin+'/?view=annual-scheduling')
+  await planning.getByRole('heading',{name:'2027 planning draft'}).waitFor()
+  await planning.getByLabel('Crew A start').fill('2027-03-01')
+  await planning.getByRole('button',{name:'Save draft'}).click()
+  await planning.getByText('Enter both Crew A dates', {exact:false}).waitFor()
+  await planning.getByLabel('Crew A end').fill('2027-03-05')
+  await planning.getByLabel('Crew B start').fill('2027-04-01')
+  await planning.getByLabel('Crew B end').fill('2027-04-05')
+  await planning.getByRole('button',{name:'Save draft'}).click()
+  await planning.getByText('Draft saved on this device.',{exact:true}).waitFor()
+  assert.ok(await planning.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await planning.reload()
+  assert.equal(await planning.getByLabel('Crew B end').inputValue(),'2027-04-05')
+  const [download] = await Promise.all([
+    planning.waitForEvent('download'),
+    planning.getByRole('button',{name:'Download draft plan CSV'}).click()
+  ])
+  assert.equal(download.suggestedFilename(),'ERT-2027-rotation-drafts.csv')
+  assert.match(await readFile(await download.path(),'utf8'), /"Northstar","fixture-1","2027","B","2027-04-01","2027-04-05","Draft"/)
+  profile = 'fixture-owner-b'
+  await planning.reload()
+  assert.equal(await planning.getByLabel('Crew B end').inputValue(),'')
+  profile = 'fixture-owner-a'
+  await planning.reload()
+  assert.equal(await planning.getByLabel('Crew A end').inputValue(),'2027-03-05')
+  for (const name of ['Crew A start','Crew A end','Crew B start','Crew B end']) await planning.getByLabel(name).fill('')
+  await planning.getByRole('button',{name:'Save draft'}).click()
+  await planning.getByText('Draft cleared on this device.',{exact:true}).waitFor()
+  await planning.reload()
+  assert.equal(await planning.getByLabel('Crew A end').inputValue(),'')
+  console.log('Signed-owner projection fixture passed local draft save, validation, reload, account isolation, CSV export and clearing.')
+
   console.log('Mobile-width 2027 date entry, availability, Crew B approval, pending/completion and offline sync passed.')
 } finally {
   await browser?.close()

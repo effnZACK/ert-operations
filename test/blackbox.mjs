@@ -97,7 +97,7 @@ const jobs = [{id:'legacy',vesselId:'1',vessel:'Northstar',fleetId:'fleet-fixtur
   startsOn:'2025-11-01',endsOn:'2025-11-09',status:'assigned',instructorId:'instructor',claimable:false}]
 const entra = {
   begin:()=>({transaction:{state:'fixture'},url:'https://login.fixture.test'}),
-  finish:async code => code === 'owner' ? {id:'owner',role:'owner',scopes:[]} :
+  finish:async code => code === 'owner' ? {id:'owner',role:'owner',scopes:[],planningProfile:'signed-fixture-profile'} :
     {id:'instructor',role:'instructor',scopes:[{vesselId:'1',fleetId:'fleet-fixture'}]}
 }
 const readOnly = createServer({mode:'sharepoint_readonly',origin:readOnlyOrigin,entra,
@@ -122,6 +122,9 @@ try {
   const owner = await microsoftSession('owner','annual-scheduling')
   const info = await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()
   assert.equal(info.writable,false)
+  assert.equal(info.planningProfile,'signed-fixture-profile')
+  const past = await (await fetch(readOnlyAddress+scheduling+'?year=2025',{headers:{cookie:owner}})).json()
+  assert.equal(past.planningProfile,undefined)
   assert.equal(info.followUps.length,4)
   assert.ok(info.followUps.every(row=>row.reason==='missing_cycle'))
   const denied = await fetch(readOnlyAddress+scheduling,{method:'POST',

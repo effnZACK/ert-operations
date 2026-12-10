@@ -1,4 +1,4 @@
-import {draftsFor, localData, updateDraft, deleteDraft} from './db.js'
+import {draftsFor, localData, updateDraft, deleteDraft, rotationPlans, saveRotationPlan, rotationPlan} from './db.js'
 
 const $ = id => document.getElementById(id)
 const statusNames = {available:'Pending', assigned:'Pending', in_progress:'In progress', completed:'Complete'}
@@ -271,6 +271,81 @@ function choice(title, options, value) {
   return label
 }
 
+function draftWindows(fields,year) {
+  return Object.fromEntries(['A','B'].map(crew => {
+    const startsOn = fields['start'+crew]
+    const endsOn = fields['end'+crew]
+    if (!startsOn && !endsOn) return [crew,null]
+    const pattern = new RegExp('^' + year + '-[0-9]{2}-[0-9]{2}$')
+    if (!pattern.test(startsOn) || !pattern.test(endsOn) || startsOn > endsOn) {
+      throw new Error('Enter both Crew ' + crew + ' dates in order within ' + year + ', or clear both dates.')
+    }
+    return [crew,{startsOn,endsOn}]
+  }))
+}
+
+async function exportRotationPlans({planningProfile,year,vessels}) {
+  const roster = new Map(vessels.map(row => [row.vesselId,row.vessel]))
+  const drafts = (await rotationPlans(planningProfile,year)).filter(row => roster.has(row.vesselId))
+  if (!drafts.length) return say('Save a draft before downloading the plan.')
+  const csv = [['Vessel','BoatMaster ID','Training year','Crew','Start','End','Status']]
+  for (const row of drafts) {
+    for (const crew of ['A','B']) {
+      const dates = row.windows[crew]
+      if (dates) csv.push([roster.get(row.vesselId),row.vesselId,year,crew,dates.startsOn,dates.endsOn,'Draft'])
+    }
+  }
+  const cell = item => {
+    const raw = String(item)
+    const safe = /^[\s]*[=+@-]/.test(raw) ? "'" + raw : raw
+    return '"' + safe.replaceAll('"','""') + '"'
+  }
+  const file = new Blob([csv.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n'],{type:'text/csv;charset=utf-8'})
+  const url = URL.createObjectURL(file)
+  const link = node('a')
+  link.href = url
+  link.download = 'ERT-' + year + '-rotation-drafts.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url),1000)
+}
+
+async function draftEditor(data,vessel) {
+  const {planningProfile,year} = data
+  const record = await rotationPlan(planningProfile,year,vessel.vesselId)
+  const editor = node('section')
+  const entry = node('form')
+  const submit = node('button','Save draft')
+  submit.className = 'primary'
+  for (const crew of ['A','B']) {
+    const dates = record?.windows?.[crew]
+    const group = node('fieldset')
+    const bounds = {type:'date',min:year+'-01-01',max:year+'-12-31'}
+    group.append(node('legend','Crew '+crew),
+      field('Crew '+crew+' start','input','start'+crew,{...bounds,value:dates?.startsOn ?? ''}),
+      field('Crew '+crew+' end','input','end'+crew,{...bounds,value:dates?.endsOn ?? ''}))
+    entry.append(group)
+  }
+  entry.append(submit)
+  entry.addEventListener('submit',async event => {
+    event.preventDefault()
+    submit.disabled = true
+    try {
+      const windows = draftWindows(Object.fromEntries(new FormData(entry)),year)
+      await saveRotationPlan(planningProfile,year,vessel.vesselId,record?.version ?? 0,windows)
+      editor.replaceWith(await draftEditor(data,vessel))
+      say(Object.values(windows).some(Boolean) ? 'Draft saved on this device.' : 'Draft cleared on this device.')
+    } catch (error) {
+      say(error.message)
+    } finally {
+      submit.disabled = false
+    }
+  })
+  editor.append(node('h3',year + ' planning draft'),node('p',
+    'Drafts stay in this browser and have no effect on the shared schedule. Download a copy to keep with your records.'),
+    entry,button('Download draft plan CSV',() => exportRotationPlans(data)))
+  return editor
+}
+
 async function annualSchedule(selection = {}) {
   const path = '/api/v1/owner/scheduling'
   const data = await get(path + (selection.year ? '?year=' + encodeURIComponent(selection.year) : ''))
@@ -333,7 +408,10 @@ async function annualSchedule(selection = {}) {
     (crewA.startsOn ? ' · ' + crewA.startsOn + ' to ' + crewA.endsOn : '') +
     (crewA.flags.length ? ' · ' + crewA.flags.map(flag=>scheduleFlags[flag]).join(' · ') : '')))
   if (!data.writable) {
-    panel.append(node('p','This Microsoft staging connection is read-only.'))
+    panel.append(node('p','The shared schedule is read-only in Microsoft staging.'))
+    if (data.planningProfile && data.year === config.planningYear) {
+      panel.append(await draftEditor(data,vessel))
+    }
     return
   }
   const archive = node('a','Download annual PDF')

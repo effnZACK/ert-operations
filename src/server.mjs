@@ -231,6 +231,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
               flags:job.status === 'completed' ? [] : [...new Set([...job.flags,'unconfirmed'])]
             }))
             return send(res,200,{year,activeYear,writable:false,vessels,cycles,
+              planningProfile:year === activeYear ? actor.planningProfile : undefined,
               followUps:year === activeYear ? rotationFollowUps(vessels,jobs,[],today,year) : []})
           }
           if (format === 'pdf') {
