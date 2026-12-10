@@ -295,10 +295,16 @@ test('archive delivery targets one folder and never overwrites or forwards its t
   const calls = []
   let upload = 'https://fixture.sharepoint.com/upload?opaque=fixture'
   let conflict = false
+  let folderName = 'Annual Training Archives'
   let expectedName
   const archive = createArchiveDelivery(fixture,async ()=>'fixture-credential',async (url,options) => {
     calls.push({url:String(url),method:options.method})
     assert.equal(options.redirect,'error')
+    if (options.method === 'GET') {
+      assert.equal(url,'https://graph.microsoft.com/v1.0/drives/fixture_drive/items/fixture_folder?$select=id,name,folder,parentReference')
+      assert.equal(options.headers.Authorization,'Bearer fixture-credential')
+      return Response.json({id:'fixture_folder',name:folderName,folder:{},parentReference:{driveId:'fixture_drive'}})
+    }
     if (options.method === 'POST') {
       assert.match(url,/^https:\/\/graph.microsoft.com\/v1.0\/drives\/fixture_drive\/items\/fixture_folder:\/ert-training-2026-/)
       assert.equal(options.headers.Authorization,'Bearer fixture-credential')
@@ -319,6 +325,10 @@ test('archive delivery targets one folder and never overwrites or forwards its t
   await assert.rejects(archive(2026,pdf),{status:409})
   upload = 'https://another.sharepoint.com/upload'
   await assert.rejects(archive(2026,pdf),{status:502})
+  folderName = 'Other Documents'
+  const writes = calls.filter(call=>call.method==='POST').length
+  await assert.rejects(archive(2026,pdf),{status:502})
+  assert.equal(calls.filter(call=>call.method==='POST').length,writes)
   assert.equal(calls.filter(call=>call.method==='PUT').length,2)
 })
 

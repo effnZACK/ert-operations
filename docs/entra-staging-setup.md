@@ -4,7 +4,7 @@ Entra admin consent was verified on December 10, 2026 for the staging reader's a
 
 ## 1. Confirm the four resources and capture their current access
 
-Use an existing administrator tool that is already authorized on the two sites. Microsoft's Selected permissions overview describes a site-scoped grant manager with `Sites.Selected` plus Owner or FullControl. The runtime reader receives only four list-level `read` entries. Stop if the current tool requests broader approval. The December 10 SharePoint settings check verified that all four lists inherit access from their parent sites. Microsoft documents that assigning application permissions at list level can break inheritance. Obtain separate owner approval for that inheritance change, capture existing role assignments and check current and future access before applying the grants. Do not alter any existing user or group assignments.
+Use an existing administrator tool that is already authorized on the two sites. Microsoft's Selected permissions overview describes a site-scoped grant manager with `Sites.Selected` plus Owner or FullControl. The runtime reader receives only four list-level `read` entries. Stop if the current tool requests broader approval. The December 10 SharePoint settings check verified that all four lists inherit access from their parent sites. Microsoft documents that assigning application permissions at list level can break inheritance. The owner approved the four inheritance changes on December 10 subject to preserving effective user and group access. Capture existing role assignments and verify effective instructor and Power Apps access before applying the grants. Do not alter any existing user or group assignments.
 
 | Site | List | List GUID |
 | --- | --- | --- |
@@ -41,3 +41,9 @@ Use two different certificate pairs. In Entra, upload only the public certificat
 ## 3. Validate the boundary
 
 Configure the four list bindings and reviewed vessel/fleet/rotation mappings in staging. Verify the reader can retrieve all four lists and cannot read a control list or write records. Verify an owner, an assigned instructor, and an unassigned account. Check at least one wrong vessel or fleet and one historical rotation on mobile. Apply the staging runbook and share evidence without tokens or training records. Leave staging locked until step 1 and step 2 are complete.
+
+## Change record and rollback
+
+Use [the shared oversight issue](https://github.com/effnZACK/ert-operations/issues/2) for the sanitized baseline, grant IDs and test outcomes. Keep instructor identity details and sign-in evidence in tenant-controlled storage. Roll out one list at a time and verify effective access before proceeding. Capture any pre-existing unique child permissions separately when present.
+
+If any comparison fails, stop and remove only the newly added application grant using its saved permission ID. Check for intervening intentional changes and confirm the original parent roles are still present before resetting list inheritance in SharePoint. A reset removes the list's unique grants, so never reset a list with unrelated new grants before reconciling them. Confirm the inherited status and original roles again and repeat the published app read checks. Leave staging locked if the boundary is incomplete.
