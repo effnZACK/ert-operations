@@ -1,0 +1,13 @@
+{
+  "name": "ert-operations",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": "24.x"},
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/domain.test.mjs",
+    "verify": "node test/blackbox.mjs",
+    "check:register": "node src/register.mjs"
+  }
+}

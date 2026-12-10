@@ -1,0 +1,21 @@
+# Power Apps parity
+
+Published version 17 is the baseline. The assessment indexes 2,675 formula-valued properties across 13 screens and the app object, seven bound SharePoint lists, and the workflow estate. Its source package checksum is `96402620bd6838a240978ae70dd213bcfb572a3a0e52624ad1a3509d2de425fd`. Use the approved assessment revision for formula and link evidence. The source package and embedded admin PIN remain outside the repository.
+
+| Existing screen | Baseline behavior | Implemented or still required |
+|---|---|---|
+| scrMain | Training and owner inventory entry | Scoped job workspace and synthetic owner UI. Inventory UI open. |
+| scrTrainingHome | Available, in progress, history and admin entry | Unified job list and owner controls. Dedicated history filters open. |
+| scrAvailableBoats | Inclusive or undated window, exclude started/completed | Synthetic scope and availability checks. Season and legacy visibility decisions open. |
+| scrInProgressBoats | Linked schedule and presenter | Synthetic job state and assigned instructor. Graph assignment mapping open. |
+| scrTrainingDetail | Vessel, crew, dates, captain/PH contacts, notes, start/finish | Synthetic dates, attendance, checked state changes. Confidential contact shortcuts and notes retention open. |
+| scrTrainingHistory | Sort by completion, display vessel, crew, instructor and date | Completed jobs visible. Dedicated sort, completion date and reports open. |
+| scrAdminAccess | Client-side PIN | Owner server authorization tested. Entra tenant binding and effective ACL still open. |
+| scrAdminBoatSelect | Browse all schedules | Owner sees all synthetic jobs. Role and data reconciliations needed for live list. |
+| scrAdminBoatEdit | Change dates and notes, notify, return | Synthetic date update and version checks. Notes and historical edge cases open. |
+| scrInventoryHome | Barcode scan, manual match, clear, add | Open. Mobile barcode fallback required. |
+| scrItem | Asset form, inspect, expire or move/history | Instructor issue intake only. Owner asset form and shortcuts open. |
+| scrMove | Location move and matching history | Open. Requires durable one-operation recovery across lists. |
+| scrHistory | Descending asset movement history | Open. Confirm original lookup, dates, ordering, actor and notes. |
+
+Outside Canvas, reconcile instructor materials and distribution, attendance/Excel log, crew privacy, vessel captain coordination, customer approval, report delivery, expense attachments and review, equipment requests/dispatch/repair, QuickBooks and existing n8n responsibilities before raising a parity or cutover claim. A CSV count summary is a pilot output. The original workbook's attendee fields, tabs and formatting require their own tests.

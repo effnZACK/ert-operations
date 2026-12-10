@@ -1,0 +1,31 @@
+:root{font:16px/1.55 system-ui,sans-serif;color:#152f3d;background:#eef3f2;--navy:#152f3d;--green:#11675f;--line:#c9dbd8}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0}
+.skip{position:absolute;top:-10rem;left:1rem}
+.skip:focus{top:.5rem;z-index:1;background:white;padding:.5rem}
+header{background:var(--navy);color:white;display:flex;align-items:center;gap:.8rem;padding:.75rem max(1rem,calc((100vw - 1100px)/2))}
+.brand{font-weight:850;letter-spacing:.07em;border:1px solid #b6d9d4;border-radius:.5rem;padding:.3rem .55rem}
+.product{flex:1}
+main{max-width:1100px;margin:auto;padding:1rem}
+.intro{margin:1rem 0 1.5rem}.intro p{margin:.2rem 0}
+h1{font-size:clamp(2rem,5vw,3rem);margin:0;line-height:1.1}
+h2{font-size:1.28rem;margin:0 0 .7rem}h3{font-size:1rem;margin:1rem 0 .15rem}
+.workspace{display:grid;grid-template-columns:minmax(220px,1fr) minmax(310px,1.7fr);gap:1rem;align-items:start}
+.panel,.job-list button{border:1px solid var(--line);border-radius:1rem;background:#fff;padding:1rem}
+.job-list{display:grid;gap:.55rem}.job-list button{text-align:left}.job-list strong,.job-list span{display:block}
+.job-list button[aria-pressed=true]{border-color:var(--green);background:#ddf0eb}
+button,.button,select,input,textarea{font:inherit;min-height:44px;border-radius:.55rem;border:1px solid #70908e}
+button,.button{background:white;color:var(--navy);padding:.45rem .85rem;cursor:pointer;text-decoration:none}
+button:hover,.button:hover{border-color:var(--green);text-decoration:underline}
+.primary,.button{background:var(--green);border-color:var(--green);color:white;font-weight:700}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #997b15;outline-offset:3px}
+form{display:grid;gap:.55rem;margin:.65rem 0}label{display:grid;gap:.2rem}
+form :is(input,textarea,select){width:100%;padding:.45rem .65rem}
+form input[type=checkbox]{width:1.3rem;min-height:1.3rem}
+label:has(input[type=checkbox]){display:flex;align-items:center;min-height:44px}
+.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:.6rem 0}
+small,#identity{color:#456267}#notice:not(:empty){background:#fff4dd;padding:.65rem 1rem;border-radius:.6rem;overflow-wrap:anywhere}
+a{color:var(--green)}details{margin-top:.7rem;border-top:1px solid var(--line);padding-top:.55rem}
+summary{cursor:pointer;font-weight:650;min-height:44px;display:list-item;align-content:center}
+@media(max-width:700px){.workspace{grid-template-columns:1fr}}

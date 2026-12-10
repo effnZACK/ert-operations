@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: ert-operations-staging
+    runtime: node
+    plan: free
+    autoDeployTrigger: off
+    buildCommand: npm ci --ignore-scripts && npm run check:register && npm test && npm run verify
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: ERT_MODE
+        value: locked

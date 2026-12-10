@@ -1,0 +1,212 @@
+import http from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {timingSafeEqual} from 'node:crypto'
+import {pathToFileURL} from 'node:url'
+import {actors, syntheticStore} from './synthetic.mjs'
+import {Fault, publicJob, visible} from './domain.mjs'
+import {createEntra, newToken} from './entra.mjs'
+import {createSharePointReader, workloadToken} from './sharepoint.mjs'
+
+const files = new Map(Object.entries({
+  '/': ['index.html', 'text/html'],
+  '/app.js': ['app.js', 'text/javascript'],
+  '/db.js': ['db.js', 'text/javascript'],
+  '/styles.css': ['styles.css', 'text/css'],
+  '/sw.js': ['sw.js', 'text/javascript'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml']
+}))
+const policy = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:",
+  "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'"
+].join('; ')
+
+function headers(res) {
+  res.setHeader('Content-Security-Policy', policy)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Cache-Control', 'no-store')
+}
+
+function send(res, status, value) {
+  res.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'})
+  res.end(JSON.stringify(value))
+}
+
+function cookies(req, secure) {
+  const name = secure ? '__Host-ert' : 'ert-local'
+  const token = (req.headers.cookie ?? '').split('; ').find(value => value.startsWith(name + '='))?.slice(name.length + 1)
+  return {token, set: (value, age) => name + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + age + (secure ? '; Secure' : '')}
+}
+
+function sameSecret(actual, expected) {
+  if (typeof actual !== 'string' || typeof expected !== 'string') return false
+  const x = Buffer.from(actual)
+  const y = Buffer.from(expected)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+async function body(req) {
+  if ((req.headers['content-type'] ?? '').split(';')[0] !== 'application/json') throw new Fault(415, 'Use JSON')
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 12000) throw new Fault(413, 'Request is too large')
+    chunks.push(chunk)
+  }
+  let value
+  try { value = JSON.parse(Buffer.concat(chunks).toString()) } catch { throw new Fault(400, 'Invalid JSON') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Fault(400, 'Use a JSON object')
+  return value
+}
+
+function bounded(map, key, value, age) {
+  const now = Date.now()
+  for (const [id, entry] of map) if (entry.expires <= now) map.delete(id)
+  if (map.size >= 2000) throw new Fault(503, 'Sign-in temporarily unavailable')
+  map.set(key, {...value, expires: now + age})
+}
+
+function active(map, token) {
+  const entry = map.get(token)
+  if (entry?.expires > Date.now()) return entry
+  map.delete(token)
+}
+
+function csvCell(value) {
+  let clean = String(value ?? '')
+  if (/^[\u0000-\u0020]*[=+\-@\t\r]/.test(clean)) clean = "'" + clean
+  return '"' + clean.replaceAll('"', '""') + '"'
+}
+
+const safeId = /^[A-Za-z0-9_-]{1,100}$/
+const operation = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, clock = () => new Date(), revision = 'local'}) {
+  if (!['synthetic', 'sharepoint_readonly', 'locked'].includes(mode) ||
+      (mode === 'synthetic' && !local && !(typeof demoKey === 'string' && demoKey.length >= 32)) ||
+      (mode === 'sharepoint_readonly' && (!readJobs || !entra || local))) {
+    throw new Error('Unsafe or incomplete ERT runtime configuration')
+  }
+  const db = mode === 'synthetic' ? syntheticStore(database) : null
+  const sessions = new Map()
+  const flows = new Map()
+  const server = http.createServer(async (req, res) => {
+    headers(res)
+    try {
+      const url = new URL(req.url, origin)
+      const secure = origin.startsWith('https://')
+      const cookie = cookies(req, secure)
+      if (url.origin !== origin) throw new Fault(400, 'Invalid request origin')
+      const path = url.pathname
+      const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format(clock())
+      if (req.method === 'POST' && req.headers.origin !== origin) throw new Fault(403, 'Cross-origin request denied')
+      if (req.method === 'GET' && path === '/healthz') return send(res, 200, {status: 'ok', mode, revision})
+      if (req.method === 'GET' && path === '/api/v1/config') return send(res, 200, {mode, local})
+      if (req.method === 'POST' && path === '/auth/demo' && db) {
+        const data = await body(req)
+        if (!Object.hasOwn(actors, data.actorId ?? '') || (!local && !sameSecret(data.key, demoKey))) {
+          throw new Fault(401, 'Staging login rejected')
+        }
+        const token = newToken()
+        sessions.delete(cookie.token)
+        bounded(sessions, token, {actor: actors[data.actorId]}, 3600000)
+        res.setHeader('Set-Cookie', cookie.set(token, 3600))
+        return send(res, 200, {ok: true})
+      }
+      if (req.method === 'GET' && path === '/auth/microsoft' && entra) {
+        const {transaction, url} = entra.begin()
+        const token = newToken()
+        bounded(flows, token, transaction, 300000)
+        res.writeHead(302, {Location: url, 'Set-Cookie': cookie.set(token, 300)})
+        return res.end()
+      }
+      if (req.method === 'GET' && path === '/auth/callback' && entra) {
+        const flow = active(flows, cookie.token)
+        flows.delete(cookie.token)
+        if (!flow || !sameSecret(url.searchParams.get('state'), flow.state)) throw new Fault(401, 'Sign-in request expired')
+        const actor = await entra.finish(url.searchParams.get('code'), flow)
+        const token = newToken()
+        bounded(sessions, token, {actor}, 3600000)
+        res.writeHead(303, {Location: '/', 'Set-Cookie': cookie.set(token, 3600)})
+        return res.end()
+      }
+      if (req.method === 'POST' && path === '/auth/logout') {
+        sessions.delete(cookie.token)
+        res.setHeader('Set-Cookie', cookie.set('', 0))
+        return send(res, 200, {ok: true})
+      }
+      if (req.method === 'GET' && files.has(path)) {
+        const [name, mime] = files.get(path)
+        const bytes = await readFile(new URL('../public/' + name, import.meta.url))
+        res.writeHead(200, {'Content-Type': mime + '; charset=utf-8', 'Content-Length': bytes.length})
+        return res.end(bytes)
+      }
+      if (!path.startsWith('/api/')) throw new Fault(404, 'Page unavailable')
+      const actor = active(sessions, cookie.token)?.actor
+      if (!actor) throw new Fault(401, 'Sign in to continue')
+      if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name, role: actor.role})
+      if (req.method === 'POST' && path === '/api/v1/commands') {
+        if (!db) throw new Fault(403, 'SharePoint connection is read-only')
+        const data = await body(req)
+        if (!safeId.test(data.jobId ?? '') || !safeId.test(data.action ?? '') ||
+            !operation.test(data.operationId ?? '') || !Number.isSafeInteger(data.version) ||
+            !data.data || typeof data.data !== 'object' || Array.isArray(data.data)) {
+          throw new Fault(422, 'Command fields are incomplete')
+        }
+        return send(res, 200, db.command(actor, data, today))
+      }
+      if (req.method !== 'GET') throw new Fault(404, 'Operation unavailable')
+      const list = async () => db ? db.list() : await readJobs()
+      if (path === '/api/v1/jobs') {
+        return send(res, 200, (await list()).filter(job => visible(actor, job, today)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; return view }))
+      }
+      if (path === '/api/v1/owner/queue') {
+        if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
+        const jobs = await list()
+        return send(res, 200, {open: jobs.filter(job => job.status !== 'completed').length,
+          equipment: jobs.reduce((total, job) => total + (job.equipment?.length ?? 0), 0),
+          expenses: jobs.reduce((total, job) => total + (job.expenses?.length ?? 0), 0)})
+      }
+      const match = path.match(/^\/api\/v1\/jobs\/([\w-]{1,100})\/(training-log|details)$/)
+      if (!match) throw new Fault(404, 'Operation unavailable')
+      const job = (await list()).find(job => job.id === match[1])
+      if (!job || !visible(actor, job, today)) throw new Fault(404, 'Job unavailable')
+      if (actor.role === 'customer') throw new Fault(403, 'Approved summary only')
+      if (match[2] === 'details') {
+        return send(res, 200, {...publicJob(job), attendance: job.attendance ?? [],
+          equipment: job.equipment ?? [], expenses: job.expenses ?? [], documents: job.documents ?? []})
+      }
+      if (!db || job.status !== 'completed') throw new Fault(409, 'A completed training log is required')
+      const rows = [['Vessel', 'Crew', 'Class', 'Date', 'Attendance count'], ...job.attendance.map(row =>
+        [job.vessel, job.crew, row.className, row.sessionDate, row.attendees])]
+      res.writeHead(200, {'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="ert-training-log.csv"'})
+      return res.end(rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n')
+    } catch (error) {
+      if (!res.headersSent) send(res, error.status ?? 500, {error: error.status ? error.message : 'Unexpected server error'})
+      else res.end()
+    }
+  })
+  server.on('close', () => db?.close())
+  return server
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const env = process.env
+  const local = !env.RENDER && !env.ERT_MODE
+  const port = Number(env.PORT ?? 3000)
+  const mode = env.ERT_MODE || (local ? 'synthetic' : 'locked')
+  const origin = new URL(env.ERT_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:' + port).origin
+  if (!local && mode !== 'locked' && !origin.startsWith('https://')) throw new Error('Configure the HTTPS ERT origin')
+  const entra = mode === 'sharepoint_readonly' && createEntra({
+    tenant: env.ERT_ENTRA_TENANT, clientId: env.ERT_ENTRA_CLIENT, clientSecret: env.ERT_ENTRA_SECRET,
+    mapping: JSON.parse(env.ERT_ENTRA_ACTORS ?? '{}'), origin
+  })
+  const readJobs = mode === 'sharepoint_readonly' && createSharePointReader(JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),
+    workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, env.ERT_GRAPH_SECRET))
+  const server = createServer({mode, origin, local, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
+    demoKey: env.ERT_DEMO_KEY, entra, readJobs, revision: env.RENDER_GIT_COMMIT ?? 'local'})
+  server.listen(port, local ? '127.0.0.1' : '0.0.0.0', () => console.log('ERT server listening on port', port))
+}

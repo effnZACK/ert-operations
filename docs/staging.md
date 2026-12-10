@@ -1,0 +1,21 @@
+# Staging and release
+
+## Infrastructure
+
+Use the private ERT GitHub repo and a dedicated Render service in the existing VerityFab workspace. Keep production auto-deploy disabled. Protect main with required reviewing, exact-candidate CI status and no bypass, force-push or deletion. Use a feature branch for source verification and a manually controlled Render staging deployment. The Blueprint starts locked. Health is `/healthz`, which returns mode and the deployed Git commit. Verify the commit against CI and the staging smoke results. The free staging tier, if available, is sufficient for this smoke workload without provisioning a database.
+
+## Identity and SharePoint
+
+Deploy locked or synthetic first. For Microsoft staging, use a tenant-specific web registration with existing assigned test identities and an exact HTTPS redirect to `/auth/callback`. Reuse a suitable isolated ERT registration and existing secret only when scope, redirect and ownership match. Do not reuse a broad Graph secret from verification or a production workflow. Bind immutable Entra tenant and user object ID to role and explicit fleet/vessel grants. The OIDC implementation uses signed RS256 tokens, exact issuer/audience/tenant, nonce, state, PKCE and a bounded server session. Verify sign-in, account changes, recovery, assignment denial and revocation on both contractor devices. In-memory sessions expire during restarts. A production session/revocation decision is still open.
+
+Use separate narrow Microsoft Graph workload identity and Selected read grants for only the specified Training Tracker lists. Bind site/list IDs via `ERT_GRAPH_LISTS` with keys `site`, `boats`, `schedule`, `tracker` and an approved vessel-to-fleet mapping under `fleets`. Use `ERT_MODE=sharepoint_readonly`, `ERT_ORIGIN`, `ERT_ENTRA_TENANT`, `ERT_ENTRA_CLIENT`, `ERT_ENTRA_SECRET`, `ERT_ENTRA_ACTORS`, `ERT_GRAPH_CLIENT` and `ERT_GRAPH_SECRET`. Live reader issues GET only and omits personnel and contact fields. Verify exported metadata and source mappings before attaching any existing credentials. Instructor details in this adapter are deliberately fail-closed until SharePoint assignment mapping is confirmed. Release requires list-level access and actual signed reads by the scoped app plus contractor boundary tests.
+
+## Offline proof and integrations
+
+Current offline draft supports an already loaded synthetic job, session date, class and headcount. IndexedDB stores no attendee names or files. Server increments the job version atomically with an actor-scoped operation receipt. Retries that reuse the same payload return the original acknowledgment. Stale versions and changed payloads need review. Qualified vessel use also requires offline launch, device data retention and purge verification, reconnect/restart coverage, authorized packet content, eventual durable receipt storage without duplicate business data, and a paper or Excel fallback. Do not claim offline readiness until these pass on the intended devices with independent evidence.
+
+Future Command Center and customer surfaces should use same backend with distinct audiences and restricted projections. The synthetic owner endpoint currently returns counts only. Customer release is a synthetic test and no customer endpoint/domain is published. Production n8n triggers and QuickBooks writes remain disabled. Reuse existing workflows once read/write roles, credentials, payload and operation receipt handling are verified. Complete receipt upload and training evidence via approved SharePoint document storage. Preserve identifiers and keep one canonical writer per record during a migration wave.
+
+## Acceptance
+
+Run separate HTTP black-box checks and verify the same immutable commit in CI, then have an independent reviewer run scope and completed-log scenarios, including both mobile instructor identities and recovery from expired sessions. Review and resolve the existing Equipment site-level Edit mismatch and direct-list inheritance before introducing live writes. Stage acceptance requires expected-data reconciliation, incident rollback rehearsal and a known-good restore. Stop or roll back if a record scope check, document release check or duplicate recovery check fails. No DNS change, public link, transition or retirement without separate owner approval.

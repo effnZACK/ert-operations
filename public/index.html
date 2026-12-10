@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#152f3d">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.js"></script>
+<title>ERT Instructor</title>
+</head>
+<body>
+<a class="skip" href="#content">Skip to workspace</a>
+<header><span class="brand">ERT</span><span class="product">Instructor workspace</span><button id="sign-out" type="button" hidden>Sign out</button></header>
+<main id="content">
+  <p id="notice" role="status" aria-live="polite"></p>
+  <section id="login" class="panel" hidden>
+    <h1>Instructor sign-in</h1>
+    <a class="button" id="microsoft" href="/auth/microsoft" hidden>Continue with Microsoft</a>
+    <form id="demo" hidden>
+      <label>Demo role<select name="actorId"><option value="demo-instructor">Instructor</option><option value="demo-owner">ERT owner</option><option value="demo-other">Other instructor</option><option value="demo-customer">Customer preview</option></select></label>
+      <label id="key-label">Staging access key<input name="key" type="password" autocomplete="off"></label>
+      <button class="primary">Open synthetic workspace</button>
+    </form>
+  </section>
+  <div id="workspace" hidden>
+    <div class="intro"><h1>Vessel jobs</h1><p id="identity"></p></div>
+    <div class="workspace">
+      <section><h2>Schedule</h2><div id="jobs" class="job-list"></div></section>
+      <section id="detail" class="panel" aria-label="Selected vessel job"><p>Select a job to see its next steps.</p></section>
+    </div>
+  </div>
+</main>
+</body></html>
