@@ -319,6 +319,12 @@ async function annualSchedule(selection = {}) {
   const links = node('div')
   links.className = 'actions'
   links.append(archive,structured)
+  if (config.archiveDelivery) {
+    links.append(button('Save staging PDF to SharePoint',async () => {
+      const result = await get(path + '/archive-delivery',{year:data.year})
+      say('Saved ' + result.name + ' to the staging archive folder.')
+    }))
+  }
   panel.append(links)
   if (data.year !== data.activeYear || cycle?.status === 'completed') return
   const save = action => async fields => {

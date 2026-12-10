@@ -4,7 +4,7 @@ Entra admin consent was verified on December 10, 2026 for the staging reader's a
 
 ## 1. Confirm the four resources and capture their current access
 
-Use an existing administrator tool that is already authorized on the two sites. Microsoft's Selected permissions overview describes a site-scoped grant manager with `Sites.Selected` plus Owner or FullControl. The runtime reader receives only four list-level `read` entries. Stop if the current tool requests broader approval. Confirm the four site/list pairs against the displayed titles and capture their role assignments and inheritance before changing anything. Microsoft documents that assigning application permissions at list level can break inheritance. If an approved list inherits site access, review the inheritance change and the effect on current and future access before applying that grant. Do not alter any existing user or group assignments.
+Use an existing administrator tool that is already authorized on the two sites. Microsoft's Selected permissions overview describes a site-scoped grant manager with `Sites.Selected` plus Owner or FullControl. The runtime reader receives only four list-level `read` entries. Stop if the current tool requests broader approval. The December 10 SharePoint settings check verified that all four lists inherit access from their parent sites. Microsoft documents that assigning application permissions at list level can break inheritance. Obtain separate owner approval for that inheritance change, capture existing role assignments and check current and future access before applying the grants. Do not alter any existing user or group assignments.
 
 | Site | List | List GUID |
 | --- | --- | --- |

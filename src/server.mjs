@@ -7,6 +7,7 @@ import {Fault, publicJob, visible} from './domain.mjs'
 import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
 import {categories, locations} from './equipment.mjs'
+import {createArchiveDelivery} from './archive-delivery.mjs'
 import {annualPdf} from './archive.mjs'
 import {crewCode,rotationFollowUps,yearProjection} from './annual.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
@@ -108,7 +109,9 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format(clock())
       if (req.method === 'POST' && req.headers.origin !== origin) throw new Fault(403, 'Cross-origin request denied')
       if (req.method === 'GET' && path === '/healthz') return send(res, 200, {status: 'ok', mode, revision})
-      if (req.method === 'GET' && path === '/api/v1/config') return send(res, 200, {mode, local})
+      if (req.method === 'GET' && path === '/api/v1/config') {
+        return send(res,200,{mode,local,archiveDelivery:Boolean(db && deliverArchive)})
+      }
       if (req.method === 'POST' && path === '/auth/demo' && db) {
         const data = await body(req)
         if (!Object.hasOwn(actors, data.actorId ?? '') || (!local && !sameSecret(data.key, demoKey))) {
@@ -303,7 +306,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   })
   const readJobs = mode === 'sharepoint_readonly' && createSharePointReader(JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),
     workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, credential('ERT_GRAPH')))
-  const server = createServer({mode, origin, local, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
+  let deliverArchive
+  if (env.ERT_ARCHIVE_MODE) {
+    if (mode !== 'synthetic' || env.ERT_ARCHIVE_MODE !== 'synthetic' ||
+        [env.ERT_ENTRA_CLIENT,env.ERT_GRAPH_CLIENT].includes(env.ERT_ARCHIVE_CLIENT)) {
+      throw new Error('Archive delivery requires a separate identity and a synthetic staging runtime')
+    }
+    deliverArchive = createArchiveDelivery({driveId:env.ERT_ARCHIVE_DRIVE,folderId:env.ERT_ARCHIVE_FOLDER,
+      uploadHost:env.ERT_ARCHIVE_HOST},workloadToken(env.ERT_ENTRA_TENANT,env.ERT_ARCHIVE_CLIENT,credential('ERT_ARCHIVE')))
+  }
+  const server = createServer({mode, origin, local, deliverArchive, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
     demoKey: env.ERT_DEMO_KEY, entra, readJobs, ownerIntegrationDigest: env.ERT_COMMAND_CENTER_DIGEST, revision: env.RENDER_GIT_COMMIT ?? 'local'})
   process.on('SIGTERM', () => server.close())
   server.listen(port, local ? '127.0.0.1' : '0.0.0.0', () => console.log('ERT server listening on port', port))
