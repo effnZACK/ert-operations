@@ -6,9 +6,9 @@ Published version 17 is the baseline. The assessment indexes 2,675 formula-value
 |---|---|---|
 | scrMain | Training and owner inventory entry | Scoped job workspace and synthetic owner UI. Synthetic owner inventory is selectable. |
 | scrTrainingHome | Available, in progress, history and admin entry | Unified job list and owner controls. Dedicated history filters open. |
-| scrAvailableBoats | Inclusive or undated window, exclude started/completed | Synthetic scope and availability checks. Season and legacy visibility decisions open. |
+| scrAvailableBoats | Inclusive or undated window, exclude started/completed | Published formula includes both window boundaries and treats two blank dates as available, then excludes In Progress and Completed rows by ScheduleID. The 2027 workspace retains inclusive boundaries and lists blank or out-of-window vessels as Unavailable. Prior years appear in History. |
 | scrInProgressBoats | Linked schedule and presenter | Synthetic job state and assigned instructor. Graph assignment mapping open. |
-| scrTrainingDetail | Vessel, crew, dates, captain/PH contacts, notes, start/finish | Synthetic dates, attendance, checked state changes. Confidential contact shortcuts and notes retention open. |
+| scrTrainingDetail | Vessel, crew, dates, captain/PH contacts, notes, start/finish | Synthetic dates, attendance, pending and completion actions, and instructor-proposed Crew B dates requiring owner approval. Confidential contact shortcuts and notes retention open. |
 | scrTrainingHistory | Sort by completion, display vessel, crew, instructor and date | Completed jobs visible. Dedicated sort, completion date and reports open. |
 | scrAdminAccess | Client-side PIN | Owner server authorization tested. Entra tenant binding and effective ACL still open. |
 | scrAdminBoatSelect | Browse all schedules | Owner sees all synthetic jobs. Role and data reconciliations needed for live list. |

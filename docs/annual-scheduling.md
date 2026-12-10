@@ -31,9 +31,9 @@ For the archive writer, use a separate application and a write grant on only the
 
 ## 2027 planning
 
-The owner view defaults to 2027. Select a vessel and Crew A or Crew B, then use **Set Crew A dates** or **Set Crew B dates**. Both crew windows are shown together. Earlier seasons are available for review and export. Availability is evaluated against today in America/Chicago with inclusive edges. A vessel with neither crew in range is Unavailable, including when dates are missing. Earlier windows are never copied.
+The owner view defaults to 2027. Select a vessel and Crew A or Crew B, then use **Set Crew A dates** or **Set Crew B dates**. Both crew windows are shown together. Earlier seasons are available for review and export. Availability is evaluated against today in America/Chicago with inclusive edges. An otherwise eligible undated Crew A is available for the season. Once an agreed date window exists, availability follows that window. Crew B without approved dates is unavailable. Earlier windows are never copied.
 
-An instructor assigned to a 2027 annual cycle can suggest Crew B dates for the same vessel. The owner can approve or decline under **Crew B suggestions awaiting approval**. Until approval, the current schedule stays in effect. Pending preserves any training already entered. Completion records the historical completion and any attendance already entered. The published app allows instructors to finish after starting a training record without a separate attendance prerequisite. Write workflows are verified against isolated synthetic records. The Microsoft staging connection continues to allow read-only operations.
+An instructor assigned to a 2027 vessel can suggest Crew B dates once verified Crew A completion exists for that vessel, fleet and year. The owner can approve or decline under **Crew B suggestions awaiting approval**. Until approval, the current schedule stays in effect. Pending preserves any training already entered. Completion records the historical completion and any attendance already entered. The published app allows instructors to finish after starting a training record without a separate attendance prerequisite. Write workflows are verified against isolated synthetic records. The Microsoft staging connection continues to allow read-only operations.
 
 ### Owner planning drafts on Microsoft staging
 
