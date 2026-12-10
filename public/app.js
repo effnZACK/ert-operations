@@ -284,9 +284,12 @@ function draftWindows(fields,year) {
   }))
 }
 
-async function exportRotationPlans({planningProfile,year,vessels}) {
+const rotationDraftPath = '/api/v1/owner/scheduling/drafts'
+
+async function exportRotationPlans({planningProfile,year,vessels,sharedDrafts}) {
   const roster = new Map(vessels.map(row => [row.vesselId,row.vessel]))
-  const drafts = (await rotationPlans(planningProfile,year)).filter(row => roster.has(row.vesselId))
+  const rows = sharedDrafts ? await get(rotationDraftPath) : await rotationPlans(planningProfile,year)
+  const drafts = rows.filter(row => roster.has(row.vesselId) && Object.values(row.windows).some(Boolean))
   if (!drafts.length) return say('Save a draft before downloading the plan.')
   const csv = [['Vessel','BoatMaster ID','Training year','Crew','Start','End','Status']]
   for (const row of drafts) {
@@ -309,9 +312,10 @@ async function exportRotationPlans({planningProfile,year,vessels}) {
   setTimeout(() => URL.revokeObjectURL(url),1000)
 }
 
-async function draftEditor(data,vessel) {
-  const {planningProfile,year} = data
-  const record = await rotationPlan(planningProfile,year,vessel.vesselId)
+async function draftEditor(data,vessel,saved) {
+  const {planningProfile,year,sharedDrafts} = data
+  const device = await rotationPlan(planningProfile,year,vessel.vesselId)
+  const record = saved ?? (sharedDrafts ? (await get(rotationDraftPath)).find(row=>row.vesselId === vessel.vesselId) : device)
   const editor = node('section')
   const entry = node('form')
   const submit = node('button','Save draft')
@@ -331,18 +335,31 @@ async function draftEditor(data,vessel) {
     submit.disabled = true
     try {
       const windows = draftWindows(Object.fromEntries(new FormData(entry)),year)
-      await saveRotationPlan(planningProfile,year,vessel.vesselId,record?.version ?? 0,windows)
-      editor.replaceWith(await draftEditor(data,vessel))
-      say(Object.values(windows).some(Boolean) ? 'Draft saved on this device.' : 'Draft cleared on this device.')
+      const version = record?.version ?? 0
+      const saved = sharedDrafts ? await get(rotationDraftPath,{year,vesselId:vessel.vesselId,version,windows}) :
+        await saveRotationPlan(planningProfile,year,vessel.vesselId,version,windows)
+      editor.replaceWith(await draftEditor(data,vessel,saved))
+      const where = sharedDrafts ? ' in shared staging.' : ' on this device.'
+      say((Object.values(windows).some(Boolean) ? 'Draft saved' : 'Draft cleared') + where)
     } catch (error) {
       say(error.message)
     } finally {
       submit.disabled = false
     }
   })
-  editor.append(node('h3',year + ' planning draft'),node('p',
-    'Drafts stay in this browser and have no effect on the shared schedule. Download a copy to keep with your records.'),
+  editor.append(node('h3',year + ' planning draft'),node('p',sharedDrafts
+    ? 'Shared drafts are available on your signed-in devices. They have no effect on the instructor schedule.'
+    : 'Drafts stay in this browser and have no effect on the shared schedule. Download a copy to keep with your records.'),
     entry,button('Download draft plan CSV',() => exportRotationPlans(data)))
+  if (sharedDrafts && device?.windows) {
+    editor.append(button('Copy this device draft into the form',() => {
+      for (const crew of ['A','B']) {
+        entry.elements.namedItem('start'+crew).value = device.windows[crew]?.startsOn ?? ''
+        entry.elements.namedItem('end'+crew).value = device.windows[crew]?.endsOn ?? ''
+      }
+      say('Review the copied dates, then save the shared draft.')
+    }))
+  }
   return editor
 }
 

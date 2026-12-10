@@ -498,3 +498,30 @@ test('2027 cycles use inclusive dates and instructor suggestions require owner a
     assert.equal(store.annual.archive(2026).completions.length,1)
   } finally { store.close() }
 })
+
+test('shared planning drafts use one private blob and merge concurrent vessel updates', async () => {
+  const {createRotationDraftStore} = await import('../src/rotation-drafts.mjs')
+  const {fixtureBlob,blobFixture} = await import('./rotation-draft-fixture.mjs')
+  const blob = blobFixture()
+  const desktop = createRotationDraftStore(fixtureBlob,blob.request)
+  const phone = createRotationDraftStore(fixtureBlob,blob.request)
+  const owner = 'signed-fixture-owner'
+  const dates = {A:{startsOn:'2027-02-20',endsOn:'2027-02-23'},B:null}
+  for (const url of [fixtureBlob.replace('sp=rw','sp=rwd'),fixtureBlob.replace('sr=b','sr=c'),
+    fixtureBlob.replace('/rotation-drafts-2027.json','/production.json'),fixtureBlob.replace('https:','http:')]) {
+    assert.throws(()=>createRotationDraftStore(url,blob.request),/dedicated staging blob/)
+  }
+  assert.deepEqual(await desktop.read(owner),[])
+  assert.equal((await desktop.save(owner,'1',0,dates)).version,1)
+  assert.deepEqual((await phone.read(owner))[0].windows,dates)
+  assert.equal((await phone.save(owner,'1',0,dates)).version,1)
+  assert.equal(blob.writes(),1)
+  await assert.rejects(phone.save(owner,'1',0,{A:null,B:null}),{status:409})
+  await assert.rejects(phone.read('other-owner'),{status:503})
+  await assert.rejects(phone.save(owner,'1',1,{A:{startsOn:'2027-02-29',endsOn:'2027-03-01'},B:null}),{status:422})
+  await Promise.all([phone.save(owner,'2',0,dates),desktop.save(owner,'3',0,dates)])
+  assert.deepEqual((await desktop.read(owner)).map(row=>row.vesselId).sort(),['1','2','3'])
+  assert.equal((await desktop.save(owner,'1',1,{A:null,B:null})).version,2)
+  await assert.rejects(phone.save(owner,'1',0,dates),{status:409})
+  assert.equal((await phone.read(owner)).find(row=>row.vesselId === '1').windows.A,null)
+})

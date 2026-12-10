@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {createServer} from '../src/server.mjs'
+import {createRotationDraftStore} from '../src/rotation-drafts.mjs'
+import {fixtureBlob,blobFixture} from './rotation-draft-fixture.mjs'
 
 const origin = 'http://localhost'
 const bridgeKey = 'fixture-command-center-key-for-test-only'
@@ -100,7 +102,9 @@ const entra = {
   finish:async code => code === 'owner' ? {id:'owner',role:'owner',scopes:[],planningProfile:'signed-fixture-profile'} :
     {id:'instructor',role:'instructor',scopes:[{vesselId:'1',fleetId:'fleet-fixture'}]}
 }
-const readOnly = createServer({mode:'sharepoint_readonly',origin:readOnlyOrigin,entra,
+const draftBlob = blobFixture()
+const readOnly = createServer({mode:'sharepoint_readonly',origin:readOnlyOrigin,entra,planningYear:2027,
+  rotationDrafts:createRotationDraftStore(fixtureBlob,draftBlob.request),
   readJobs:async()=>({vessels,jobs,issues:{}}),clock:()=>new Date('2026-12-10T18:00:00Z')})
 readOnly.listen(0,'127.0.0.1')
 await once(readOnly,'listening')
@@ -122,6 +126,7 @@ try {
   const owner = await microsoftSession('owner','annual-scheduling')
   const info = await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()
   assert.equal(info.writable,false)
+  assert.equal(info.sharedDrafts,true)
   assert.equal(info.planningProfile,'signed-fixture-profile')
   const past = await (await fetch(readOnlyAddress+scheduling+'?year=2025',{headers:{cookie:owner}})).json()
   assert.equal(past.planningProfile,undefined)
@@ -134,6 +139,25 @@ try {
   assert.equal((await fetch(readOnlyAddress+scheduling,{headers:{cookie:instructor}})).status,403)
   const history = await (await fetch(readOnlyAddress+'/api/v1/jobs',{headers:{cookie:instructor}})).json()
   assert.equal(history[0].historical,true)
+  const drafts = readOnlyAddress + scheduling + '/drafts'
+  const edit = (cookie,change,origin = readOnlyOrigin) => fetch(drafts,{method:'POST',headers:{
+    cookie,origin,'Content-Type':'application/json'},body:JSON.stringify(change)})
+  const windows = {A:{startsOn:'2027-01-10',endsOn:'2027-01-14'},B:null}
+  const change = {year:2027,vesselId:'1',version:0,windows}
+  assert.equal((await fetch(drafts)).status,401)
+  assert.equal((await edit(instructor,change)).status,403)
+  assert.equal((await edit(owner,change,'https://example.com')).status,403)
+  assert.equal((await edit(owner,{...change,vesselId:'3'})).status,404)
+  assert.equal((await edit(owner,{...change,year:2026})).status,422)
+  assert.equal(draftBlob.writes(),0)
+  assert.equal((await edit(owner,change)).status,200)
+  const secondDevice = await microsoftSession('owner','annual-scheduling')
+  const sharedDrafts = await (await fetch(drafts,{headers:{cookie:secondDevice}})).json()
+  assert.deepEqual(sharedDrafts,[{vesselId:'1',version:1,windows}])
+  assert.equal((await edit(secondDevice,{...change,windows:{A:null,B:null}})).status,409)
+  const planAfterSave = await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()
+  assert.deepEqual(planAfterSave.cycles,info.cycles)
+  assert.equal(planAfterSave.writable,false)
   console.log('External HTTP verification passed: Microsoft return path, read-only follow-up and instructor denial.')
 } finally {
   readOnly.close()

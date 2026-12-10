@@ -98,14 +98,27 @@ try {
   assert.equal((await (await instructor.request.get(jobUrl)).json()).status,'completed')
   const planning = await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
   let profile = 'fixture-owner-a'
+  let shared = false
+  let serverDraft = null
   await planning.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/api/v1/owner/scheduling/drafts') {
+      assert.equal(shared,true)
+      if (route.request().method() === 'POST') {
+        const {vesselId,year,version,windows} = route.request().postDataJSON()
+        assert.equal(year,2027)
+        assert.equal(version,serverDraft?.version ?? 0)
+        serverDraft = {vesselId,version:version+1,windows}
+        await route.fulfill({json:serverDraft})
+      } else await route.fulfill({json:serverDraft ? [serverDraft] : []})
+      return
+    }
     const fixtures = {
       '/api/v1/config':{mode:'sharepoint_readonly',planningYear:2027},
       '/api/v1/me':{id:'owner',name:'Owner',role:'owner'},
       '/api/v1/jobs':[],
       '/api/v1/scheduling/season':[],
-      '/api/v1/owner/scheduling':{year:2027,activeYear:2027,writable:false,planningProfile:profile,
+      '/api/v1/owner/scheduling':{year:2027,activeYear:2027,writable:false,planningProfile:profile,sharedDrafts:shared,
         vessels:[{vesselId:'fixture-1',vessel:'Northstar'}],cycles:[]}
     }
     assert.equal(route.request().method(),'GET')
@@ -137,6 +150,18 @@ try {
   profile = 'fixture-owner-a'
   await planning.reload()
   assert.equal(await planning.getByLabel('Crew A end').inputValue(),'2027-03-05')
+  shared = true
+  await planning.reload()
+  assert.equal(await planning.getByLabel('Crew A start').inputValue(),'')
+  await planning.getByRole('button',{name:'Copy this device draft into the form'}).click()
+  assert.equal(await planning.getByLabel('Crew A start').inputValue(),'2027-03-01')
+  assert.equal(serverDraft,null)
+  await planning.getByRole('button',{name:'Save draft'}).click()
+  await planning.getByText('Draft saved in shared staging.',{exact:true}).waitFor()
+  await planning.reload()
+  assert.equal(await planning.getByLabel('Crew B end').inputValue(),'2027-04-05')
+  shared = false
+  await planning.reload()
   for (const name of ['Crew A start','Crew A end','Crew B start','Crew B end']) await planning.getByLabel(name).fill('')
   await planning.getByRole('button',{name:'Save draft'}).click()
   await planning.getByText('Draft cleared on this device.',{exact:true}).waitFor()

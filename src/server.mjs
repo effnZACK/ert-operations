@@ -12,6 +12,8 @@ import {annualPdf} from './archive.mjs'
 import {crewCode,rotationFollowUps,seasonSchedule,yearProjection} from './annual.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
+import {createRotationDraftStore} from './rotation-drafts.mjs'
+
 const files = new Map(Object.entries({
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
@@ -88,10 +90,11 @@ function csvCell(value) {
 const safeId = /^[A-Za-z0-9_-]{1,100}$/
 const operation = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, ownerIntegrationDigest, deliverArchive, clock = () => new Date(), planningYear, revision = 'local'}) {
+export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, ownerIntegrationDigest, deliverArchive, rotationDrafts, clock = () => new Date(), planningYear, revision = 'local'}) {
   if (!['synthetic', 'sharepoint_readonly', 'locked'].includes(mode) ||
       (mode === 'synthetic' && !local && !(typeof demoKey === 'string' && demoKey.length >= 32)) ||
       (mode === 'sharepoint_readonly' && (!readJobs || !entra || local)) ||
+      (rotationDrafts && (mode !== 'sharepoint_readonly' || planningYear !== 2027)) ||
       (ownerIntegrationDigest && !/^[a-f0-9]{64}$/.test(ownerIntegrationDigest))) {
     throw new Error('Unsafe or incomplete ERT runtime configuration')
   }
@@ -203,6 +206,20 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (path === '/api/v1/scheduling/notices' && req.method === 'GET') {
         return send(res, 200, db && actor.role === 'instructor' ? db.annual.notices(actor) : [])
       }
+      if (path === '/api/v1/owner/scheduling/drafts') {
+        if (actor.role !== 'owner' || !actor.planningProfile) throw new Fault(403,'Owner draft access required')
+        if (!rotationDrafts) throw new Fault(404,'Shared drafts are disabled')
+        if (req.method !== 'GET' && req.method !== 'POST') throw new Fault(404,'Operation unavailable')
+        const {vessels = []} = await snapshot()
+        const roster = new Set(vessels.map(row=>row.vesselId))
+        if (req.method === 'GET') {
+          return send(res,200,(await rotationDrafts.read(actor.planningProfile)).filter(row=>roster.has(row.vesselId)))
+        }
+        const input = await body(req)
+        if (input.year !== scheduleYear) throw new Fault(422,'Drafts are limited to the 2027 planning year')
+        if (!roster.has(input.vesselId)) throw new Fault(404,'Vessel unavailable')
+        return send(res,200,await rotationDrafts.save(actor.planningProfile,input.vesselId,input.version,input.windows))
+      }
       if (path === '/api/v1/owner/scheduling/archive-delivery') {
         if (!db || actor.role !== 'owner') throw new Fault(403,'Owner archive access required')
         if (req.method !== 'POST' || !deliverArchive) throw new Fault(404,'Archive delivery is disabled')
@@ -232,6 +249,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
             }))
             return send(res,200,{year,activeYear,writable:false,vessels,cycles,
               planningProfile:year === activeYear ? actor.planningProfile : undefined,
+              sharedDrafts:Boolean(year === activeYear && rotationDrafts && actor.planningProfile),
               followUps:year === activeYear ? rotationFollowUps(vessels,jobs,[],today,year) : []})
           }
           if (format === 'pdf') {
@@ -340,7 +358,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     deliverArchive = createArchiveDelivery({driveId:env.ERT_ARCHIVE_DRIVE,folderId:env.ERT_ARCHIVE_FOLDER,
       uploadHost:env.ERT_ARCHIVE_HOST},workloadToken(env.ERT_ENTRA_TENANT,env.ERT_ARCHIVE_CLIENT,credential('ERT_ARCHIVE')))
   }
-  const server = createServer({mode, origin, local, deliverArchive, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
+  const rotationDrafts = env.ERT_ROTATION_DRAFT_BLOB_SAS_URL
+    ? createRotationDraftStore(env.ERT_ROTATION_DRAFT_BLOB_SAS_URL) : undefined
+  const server = createServer({mode, origin, local, deliverArchive, rotationDrafts, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
     planningYear: 2027, demoKey: env.ERT_DEMO_KEY, entra, readJobs, ownerIntegrationDigest: env.ERT_COMMAND_CENTER_DIGEST, revision: env.RENDER_GIT_COMMIT ?? 'local'})
   process.on('SIGTERM', () => server.close())
   server.listen(port, local ? '127.0.0.1' : '0.0.0.0', () => console.log('ERT server listening on port', port))
