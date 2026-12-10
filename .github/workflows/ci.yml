@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -22,3 +24,11 @@ jobs:
       - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.58.2
       - run: npx playwright install --with-deps chromium
       - run: node test/browser-acceptance.mjs
+        env:
+          ERT_VISUAL_EVIDENCE: evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ert-issue-3-ui
+          path: evidence/
+          if-no-files-found: ignore

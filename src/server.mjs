@@ -98,17 +98,20 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       (ownerIntegrationDigest && !/^[a-f0-9]{64}$/.test(ownerIntegrationDigest))) {
     throw new Error('Unsafe or incomplete ERT runtime configuration')
   }
-  const db = mode === 'synthetic' ? syntheticStore(database) : null
+  const synthetic = mode === 'synthetic' ? syntheticStore(database) : null
   const sessions = new Map()
   const flows = new Map()
   const server = http.createServer(async (req, res) => {
     headers(res)
+    let practiceDb
     try {
       const url = new URL(req.url, origin)
       const secure = origin.startsWith('https://')
       const cookie = cookies(req, secure)
       if (url.origin !== origin) throw new Fault(400, 'Invalid request origin')
-      const path = url.pathname
+      const practice = url.pathname.startsWith('/api/practice/v1/')
+      const path = practice ? '/api/v1/' + url.pathname.slice('/api/practice/v1/'.length) : url.pathname
+      let db = synthetic
       const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format(clock())
       const scheduleYear = planningYear ?? Number(today.slice(0,4))
       if (req.method === 'POST' && req.headers.origin !== origin) throw new Fault(403, 'Cross-origin request denied')
@@ -165,7 +168,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return {jobs,vessels,issues:{}}
       }
       if (path === '/api/v1/integrations/command-center/summary') {
-        if (req.method !== 'GET' || !ownerIntegrationDigest || mode === 'locked') throw new Fault(404, 'Operation unavailable')
+        if (practice || req.method !== 'GET' || !ownerIntegrationDigest || mode === 'locked') throw new Fault(404, 'Operation unavailable')
         const key = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{32,128})$/)?.[1]
         if (!key || !sameSecret(createHash('sha256').update(key).digest('hex'), ownerIntegrationDigest)) {
           throw new Fault(401, 'Integration authentication required')
@@ -179,9 +182,30 @@ export function createServer({mode, origin, demoKey, local = false, database = '
           dataQuality: issues
         })
       }
-      const actor = active(sessions, cookie.token)?.actor
-      if (!actor) throw new Fault(401, 'Sign in to continue')
-      if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'), role: actor.role})
+      const signed = active(sessions, cookie.token)?.actor
+      if (!signed) throw new Fault(401, 'Sign in to continue')
+      const canPractice = Boolean(rotationDrafts && signed.role === 'owner' && signed.planningProfile)
+      let actor = signed
+      if (practice) {
+        if (!canPractice) throw new Fault(403,'Owner practice access required')
+        const role = req.headers['x-ert-practice-role']
+        if (!['demo-owner','demo-instructor','demo-other'].includes(role)) throw new Fault(403,'Choose a practice role')
+        actor = actors[role]
+      }
+      if (req.method === 'GET' && path === '/api/v1/me') return send(res,200,{
+        id:actor.id,name:actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'),role:actor.role,
+        practiceAvailable:canPractice
+      })
+      if (practice && req.method === 'GET') {
+        practiceDb = syntheticStore(':memory:',await rotationDrafts.readPractice(signed.planningProfile))
+        db = practiceDb
+      }
+      const mutate = run => practice ? rotationDrafts.updatePractice(signed.planningProfile,snapshot => {
+        const fixture = syntheticStore(':memory:',snapshot)
+        try { return {result:run(fixture),snapshot:fixture.snapshot()} }
+        finally { fixture.close() }
+      }) : run(db)
+      const canWrite = Boolean(db || practice)
       const scheduleCommand = async () => {
         const input = await body(req)
         if (!safeId.test(input.vesselId ?? '') || !operation.test(input.operationId ?? '') ||
@@ -191,16 +215,17 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       }
       if (path === '/api/v1/scheduling/season' && req.method === 'GET') {
         const {jobs,vessels = []} = await snapshot()
-        return send(res,200,seasonSchedule(vessels,jobs,actor,scheduleYear,today,Boolean(db)))
+        const cycles = db && actor.role === 'owner' ? db.annual.archive(scheduleYear).cycles : []
+        return send(res,200,seasonSchedule(vessels,jobs,actor,scheduleYear,today,Boolean(db),cycles))
       }
       if (path === '/api/v1/scheduling/crew-b-suggestion') {
-        if (!db || actor.role !== 'instructor') throw new Fault(403,'Instructor staging access required')
+        if (!canWrite || actor.role !== 'instructor') throw new Fault(403,'Instructor staging access required')
         if (req.method === 'GET') return send(res,200,db.annual.suggestion(
           actor,url.searchParams.get('vesselId'),scheduleYear))
         if (req.method === 'POST') {
           const input = await scheduleCommand()
           if (input.action !== 'suggest_crew_b') throw new Fault(403,'Only Crew B suggestions are accepted')
-          return send(res,200,db.annual.command(actor,input,today,scheduleYear))
+          return send(res,200,await mutate(store=>store.annual.command(actor,input,today,scheduleYear)))
         }
       }
       if (path === '/api/v1/scheduling/notices' && req.method === 'GET') {
@@ -261,12 +286,13 @@ export function createServer({mode, origin, demoKey, local = false, database = '
           return send(res,200,format === 'json' ? db.annual.archive(year) : db.annual.view(year,today,scheduleYear))
         }
         if (req.method === 'POST') {
-          if (!db) throw new Fault(403,'Scheduling changes are available in synthetic staging')
-          return send(res,200,db.annual.command(actor,await scheduleCommand(),today,scheduleYear))
+          if (!canWrite) throw new Fault(403,'Scheduling changes are available in synthetic staging')
+          const input = await scheduleCommand()
+          return send(res,200,await mutate(store=>store.annual.command(actor,input,today,scheduleYear)))
         }
       }
       if (path === '/api/v1/owner/equipment') {
-        if (actor.role !== 'owner' || !db) throw new Fault(403, 'Synthetic owner equipment access required')
+        if (actor.role !== 'owner' || !canWrite) throw new Fault(403, 'Synthetic owner equipment access required')
         if (req.method === 'GET') return send(res, 200, {assets:db.equipment.list(), categories, locations})
         if (req.method === 'POST') {
           const data = await body(req)
@@ -275,18 +301,18 @@ export function createServer({mode, origin, demoKey, local = false, database = '
               !data.data || typeof data.data !== 'object' || Array.isArray(data.data)) {
             throw new Fault(422, 'Equipment command fields are incomplete')
           }
-          return send(res, 200, db.equipment.command(actor, data, today))
+          return send(res, 200, await mutate(store=>store.equipment.command(actor,data,today)))
         }
       }
       if (req.method === 'POST' && path === '/api/v1/commands') {
-        if (!db) throw new Fault(403, 'SharePoint connection is read-only')
+        if (!canWrite) throw new Fault(403, 'SharePoint connection is read-only')
         const data = await body(req)
         if (!safeId.test(data.jobId ?? '') || !safeId.test(data.action ?? '') ||
             !operation.test(data.operationId ?? '') || !Number.isSafeInteger(data.version) ||
             !data.data || typeof data.data !== 'object' || Array.isArray(data.data)) {
           throw new Fault(422, 'Command fields are incomplete')
         }
-        return send(res, 200, db.command(actor, data, today, scheduleYear))
+        return send(res, 200, await mutate(store=>store.command(actor,data,today,scheduleYear)))
       }
       if (req.method !== 'GET') throw new Fault(404, 'Operation unavailable')
       const list = async () => {
@@ -328,9 +354,9 @@ export function createServer({mode, origin, demoKey, local = false, database = '
     } catch (error) {
       if (!res.headersSent) send(res, error.status ?? 500, {error: error.status ? error.message : 'Unexpected server error'})
       else res.end()
-    }
+    } finally { practiceDb?.close() }
   })
-  server.on('close', () => db?.close())
+  server.on('close', () => synthetic?.close())
   return server
 }
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
-import {readFile} from 'node:fs/promises'
+import {execFileSync} from 'node:child_process'
+import {mkdir,readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {createServer} from '../src/server.mjs'
 
@@ -19,53 +20,119 @@ await once(fixture,'listening')
 
 let browser
 try {
-  browser = await chromium.launch()
+  browser = await chromium.launch({executablePath:process.env.ERT_TEST_CHROMIUM})
+  const evidence = process.env.ERT_VISUAL_EVIDENCE
+  if (evidence) await mkdir(evidence,{recursive:true})
+  const capture = async (page,name) => {
+    if (evidence) await page.screenshot({path:evidence+'/'+name+'.png',fullPage:true})
+  }
+  const geometry = async page => {
+    const problems = await page.evaluate(() => {
+      const problems = []
+      if (document.documentElement.scrollWidth > innerWidth) problems.push('horizontal page overflow')
+      for (const group of document.querySelectorAll('.actions,.toolbar,.crew-cell')) {
+        if (!group.getClientRects().length) continue
+        const rect = group.getBoundingClientRect()
+        for (const child of group.children) {
+          if (!child.getClientRects().length) continue
+          const bounds = child.getBoundingClientRect()
+          if (bounds.right > rect.right+1 || bounds.left < rect.left-1) problems.push('control outside group')
+          if (child.matches('button') && bounds.height < 42) problems.push('small touch control')
+        }
+      }
+      return problems
+    })
+    assert.deepEqual(problems,[])
+  }
+  const signIn = await browser.newPage({viewport:{width:1280,height:900}})
+  await signIn.route('**/api/v1/config',route=>route.fulfill({json:{mode:'sharepoint_readonly',planningYear:2027}}))
+  await signIn.goto(origin)
+  const signInButton = signIn.getByRole('link',{name:'Continue with Microsoft'})
+  await signInButton.waitFor()
+  const signInHeading = await signIn.getByRole('heading',{name:'Instructor sign-in'}).boundingBox()
+  const microsoft = await signInButton.boundingBox()
+  const login = await signIn.locator('#login').boundingBox()
+  assert.ok(microsoft.y - (signInHeading.y+signInHeading.height) >= 12)
+  assert.ok(login.width < 400 && login.height < 230)
+  await signIn.keyboard.press('Tab')
+  await signInButton.focus()
+  assert.notEqual(await signInButton.evaluate(x=>getComputedStyle(x).outlineStyle),'none')
+  if (evidence) {
+    const before = await browser.newPage({viewport:{width:1280,height:900}})
+    const baseline = process.env.ERT_VISUAL_BASELINE ?? '1d7514d9f61bc04ad95b2a284f005a5559bbb576'
+    const read = file => execFileSync('git',['show',baseline+':public/'+file],{encoding:'utf8'})
+    await before.setContent(read('index.html').replace(/<script[^>]*>[\s\S]*?<\/script>/g,'')
+      .replace('</head>','<style>'+read('styles.css')+'</style></head>')
+      .replace('id="login" class="panel" hidden','id="login" class="panel"')
+      .replace('href="/auth/microsoft" hidden','href="/auth/microsoft"'))
+    await capture(before,'00-before-desktop-sign-in')
+    await before.close()
+  }
+  await capture(signIn,'01-sign-in-desktop')
+  await signIn.setViewportSize({width:390,height:844})
+  await geometry(signIn)
+  await capture(signIn,'01b-sign-in-mobile')
+
   const owner = await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
-  await owner.goto(origin+'/?view=annual-scheduling')
+  await owner.goto(origin)
   await owner.getByLabel('Demo role').selectOption('demo-owner')
   await owner.getByRole('button',{name:'Open synthetic workspace'}).click()
-  await owner.getByRole('heading',{name:'Northstar · Crew A · 2027'}).waitFor()
-  await owner.getByText(/^Rotation follow-up/).click()
-  await owner.getByRole('button',{name:'Harbor Light · Crew A'}).click()
-  await owner.getByRole('heading',{name:'Harbor Light · Crew A · 2027'}).waitFor()
-  await owner.getByText('Prepare a request for rotation dates').click()
-  const request = owner.locator('details').filter({hasText:'Prepare a request for rotation dates'})
-  await request.getByLabel('Contact name').fill('Fixture captain')
-  await request.getByRole('button',{name:'Save'}).click()
-  assert.match(await owner.getByLabel('Request text to share').inputValue(),/2027 Crew A rotation dates for Harbor Light/)
-  await owner.getByRole('button',{name:'Record request sent'}).click()
-  await owner.getByText('Fixture captain · Awaiting reply').waitFor()
-  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-
-  await owner.getByLabel('Vessel',{exact:true}).selectOption('vessel-1')
-  await owner.getByRole('button',{name:'Open cycle'}).click()
-  await owner.getByRole('heading',{name:'Northstar · Crew A · 2027'}).waitFor()
-  await owner.getByText('Set Crew A dates',{exact:true}).click()
-  const setCrew = owner.locator('details').filter({hasText:'Set Crew A dates'})
-  await setCrew.getByLabel('Rotation starts').fill('2027-01-10')
-  await setCrew.getByLabel('Rotation ends').fill('2027-01-12')
-  await setCrew.getByRole('button',{name:'Save'}).click()
-  await owner.getByText('2027-01-10 to 2027-01-12 · Pending').waitFor()
-  await owner.getByText('Assign instructor',{exact:true}).click()
-  await owner.locator('details').filter({hasText:'Assign instructor'}).getByRole('button',{name:'Save'}).click()
-  await owner.locator('details').filter({hasText:'Assign instructor'}).locator('form').waitFor({state:'hidden'})
+  await owner.getByRole('heading',{name:'Vessel Jobs',exact:true}).waitFor()
+  await owner.getByLabel('Find a Vessel').fill('Northstar')
+  const add = crew => owner.getByRole('button',{name:'Add Dates for Northstar Crew '+crew,exact:true})
+  const detail = owner.locator('#detail')
+  await add('A').click()
+  await detail.getByLabel('Start Date').fill('2027-01-10')
+  await detail.getByLabel('End Date').fill('2027-01-12')
+  await detail.getByRole('button',{name:'Save Dates'}).click()
+  await owner.getByRole('button',{name:'Edit Dates for Northstar Crew A'}).waitFor()
+  await add('B').click()
+  await detail.getByLabel('Start Date').fill('2027-02-08')
+  await detail.getByLabel('End Date').fill('2027-02-09')
+  await detail.getByRole('button',{name:'Save Dates'}).click()
+  await owner.getByRole('button',{name:'Edit Dates for Northstar Crew B'}).waitFor()
+  await owner.reload()
+  await owner.getByText('2027-02-08 – 2027-02-09',{exact:true}).waitFor()
+  await owner.getByRole('button',{name:'Edit Dates for Northstar Crew A'}).click()
+  await detail.getByRole('button',{name:'Cancel',exact:true}).click()
+  await detail.getByText('Assign instructor',{exact:true}).click()
+  await detail.locator('details').filter({hasText:'Assign instructor'}).getByRole('button',{name:'Save',exact:true}).click()
+  await detail.locator('details').filter({hasText:'Assign instructor'}).locator('form').waitFor({state:'hidden'})
+  await geometry(owner)
+  await capture(owner,'02-owner-mobile')
+  await owner.setViewportSize({width:1440,height:900})
+  await geometry(owner)
+  await owner.evaluate(() => { document.body.style.zoom = '1.25' })
+  await geometry(owner)
+  await capture(owner,'03-owner-desktop-125-percent')
+  await owner.getByRole('button',{name:'Equipment',exact:true}).click()
+  await owner.locator('#equipment-panel').waitFor()
+  await geometry(owner)
+  await capture(owner,'03b-equipment-desktop')
+  await owner.getByRole('button',{name:'Vessel Jobs',exact:true}).click()
 
   const instructor = await browser.newContext({viewport:{width:390,height:844},hasTouch:true})
   const phone = await instructor.newPage()
   await phone.goto(origin)
   await phone.evaluate(() => navigator.serviceWorker.ready.then(() => true))
   await phone.getByRole('button',{name:'Open synthetic workspace'}).click()
-  const boat = phone.locator('#jobs section').filter({has:phone.getByRole('heading',{name:'Northstar'})})
-  await boat.getByText('Unavailable',{exact:true}).waitFor()
-  await boat.getByRole('button',{name:'Crew B'}).click()
-  await phone.getByText('Suggest Crew B dates for approval').click()
-  await phone.getByLabel('Suggested start').fill('2027-02-10')
-  await phone.getByLabel('Suggested end').fill('2027-02-12')
-  await phone.getByRole('button',{name:'Save',exact:true}).click()
+  const boat = phone.locator('.vessel-row').filter({has:phone.getByRole('heading',{name:'Northstar'})})
+  await boat.getByText('Upcoming',{exact:true}).first().waitFor()
+  await boat.getByRole('button',{name:'Suggest Crew B Dates',exact:true}).click()
+  await phone.getByLabel('Start Date').fill('2027-02-10')
+  await phone.getByLabel('End Date').fill('2027-02-12')
+  await geometry(phone)
+  await capture(phone,'04-instructor-proposal-mobile')
+  await instructor.setOffline(true)
+  await phone.getByRole('button',{name:'Submit for Approval'}).click()
+  await phone.getByText('Crew B suggestion saved on this device for sync.').waitFor()
+  await instructor.setOffline(false)
   await phone.getByText('Awaiting owner approval · 2027-02-10 to 2027-02-12').waitFor()
-  await owner.reload()
+  await owner.getByRole('button',{name:'Schedule & Approvals',exact:true}).click()
   await owner.getByRole('button',{name:'Northstar · 2027-02-10 to 2027-02-12'}).click()
-  await owner.getByRole('button',{name:'Approve suggested dates'}).click()
+  await geometry(owner)
+  await capture(owner,'05-owner-approval-desktop')
+  await owner.getByRole('button',{name:'Approve Suggested Dates'}).click()
   await owner.getByText('2027-02-10 to 2027-02-12 · Pending').waitFor()
   now = '2027-01-10T18:00:00Z'
   await phone.reload()
@@ -73,7 +140,7 @@ try {
   await boat.getByRole('button',{name:/Crew A/}).click()
   await phone.getByRole('button',{name:'Start training'}).click()
   await phone.getByRole('button',{name:'Mark pending'}).click()
-  await boat.locator(':scope > p').getByText('Pending',{exact:true}).waitFor()
+  await boat.getByText('Pending',{exact:true}).first().waitFor()
   await phone.getByRole('button',{name:'Download job for offline practice'}).click()
   await phone.getByText(/Synthetic job downloaded/).waitFor()
   await phone.reload()
@@ -94,7 +161,7 @@ try {
   phone.once('dialog',dialog => dialog.accept())
   await boat.getByRole('button',{name:/Crew A/}).click()
   await phone.getByRole('button',{name:'Mark complete'}).click()
-  await boat.getByText('Training complete',{exact:true}).waitFor()
+  await boat.getByText('Complete',{exact:true}).waitFor()
   assert.equal((await (await instructor.request.get(jobUrl)).json()).status,'completed')
   const planning = await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
   let profile = 'fixture-owner-a'

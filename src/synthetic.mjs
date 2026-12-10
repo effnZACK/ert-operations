@@ -40,7 +40,7 @@ function canonical(value) {
   return value
 }
 
-export function syntheticStore(path) {
+export function syntheticStore(path, snapshot) {
   const db = new DatabaseSync(path)
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -76,10 +76,32 @@ export function syntheticStore(path) {
       annual.recordCompletion(job,job.instructorId,job.completedOn)
     }
   }
+  const equipment = equipmentStore(db, transact, hash)
+  const tables = ['jobs','receipts','annual_cycles','annual_events','annual_notices',
+    'annual_receipts','completion_history','equipment','equipment_receipts']
+  if (snapshot) {
+    try {
+      transact(() => {
+        for (const table of tables) {
+          const rows = snapshot[table]
+          if (!Array.isArray(rows)) throw new Error('Invalid practice state')
+          const columnCount = db.prepare('PRAGMA table_info(' + table + ')').all().length
+          const insert = db.prepare('INSERT INTO ' + table + ' VALUES (' + Array(columnCount).fill('?').join(',') + ')')
+          db.exec('DELETE FROM ' + table)
+          for (const row of rows) insert.run(...row)
+        }
+      })
+    } catch (error) {
+      db.close()
+      throw error
+    }
+  }
   return {
     list, annual,
+    snapshot:() => Object.fromEntries(tables.map(table => [table,
+      db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all().map(row => Object.values(row))])),
     close: () => db.close(),
-    equipment: equipmentStore(db, transact, hash),
+    equipment,
     command(actor, request, today, planningYear = Number(today.slice(0,4))) {
       const {jobId, action, data, version, operationId} = request
       const fingerprint = hash({jobId, action, data, version})

@@ -57,7 +57,8 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
       const length = Number(response.headers.get('content-length'))
       if (!Number.isSafeInteger(length) || length < 1 || length > 128000) throw unavailable()
       const state = await response.json()
-      if (state?.schema !== 1 || state.year !== year || state.profile !== profile ||
+      const availableSeed = state?.profile === null && state.records?.length === 0 && !state.practice
+      if (state?.schema !== 1 || state.year !== year || (!availableSeed && state.profile !== profile) ||
           !Array.isArray(state.records) || state.records.length > 256 ||
           new Set(state.records.map(row=>row.vesselId)).size !== state.records.length) throw unavailable()
       const records = state.records.map(row => {
@@ -65,13 +66,37 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
             row.version < 1) throw unavailable()
         return {vesselId:row.vesselId,version:row.version,windows:draftWindows(row.windows)}
       })
-      return {state:{schema:1,year,profile,records},etag}
+      return {state:{schema:1,year,profile,records,practice:state.practice},etag}
     } catch {
       throw unavailable()
     }
   }
 
+  async function write(state,etag) {
+    const content = JSON.stringify(state)
+    if (Buffer.byteLength(content) > 128000) throw new Fault(409,'The isolated staging file reached its capacity')
+    const headers = etag ? {'If-Match':etag} : {'If-None-Match':'*'}
+    const response = await call('PUT',{...headers,'Content-Type':'application/json','x-ms-blob-type':'BlockBlob'},content)
+    if (response.status === 201) return true
+    if (response.status === 412 || (response.status === 409 &&
+        response.headers.get('x-ms-error-code') === 'BlobAlreadyExists')) return false
+    throw unavailable()
+  }
+
   return {
+    async readPractice(profile) {
+      return (await open(profile)).state.practice
+    },
+    async updatePractice(profile,update) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const {state,etag} = await open(profile)
+        const {result,snapshot} = update(state.practice)
+        if (result.replayed) return result
+        state.practice = snapshot
+        if (await write(state,etag)) return result
+      }
+      throw new Fault(409,'Practice schedule changed while saving. Reload and try again.')
+    },
     async read(profile) {
       return (await open(profile)).state.records
     },
@@ -95,12 +120,7 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
           if (state.records.length >= 256) throw unavailable()
           state.records.push(row)
         }
-        const headers = etag ? {'If-Match':etag} : {'If-None-Match':'*'}
-        const response = await call('PUT',{...headers,'Content-Type':'application/json','x-ms-blob-type':'BlockBlob'},
-          JSON.stringify(state))
-        if (response.status === 201) return row
-        if (response.status !== 412 && !(response.status === 409 &&
-            response.headers.get('x-ms-error-code') === 'BlobAlreadyExists')) throw unavailable()
+        if (await write(state,etag)) return row
       }
       throw new Fault(409,'The draft changed while saving. Reload it and try again.')
     }

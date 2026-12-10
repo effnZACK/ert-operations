@@ -12,14 +12,18 @@ let season = []
 let opened
 let syncing = false
 let offlinePack = false
+let practiceRole = location.pathname === '/' && new URLSearchParams(location.search).has('practice')
+  ? sessionStorage.getItem('ert-practice-role') ?? 'demo-owner' : null
 const packKey = 'synthetic-vessel-jobs'
 const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format()
 const say = message => { $('notice').textContent = message }
 
 async function get(path, data) {
-  const response = await fetch(path, data === undefined ? {cache: 'no-store'} : {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
-  })
+  const isPractice = practiceRole && path.startsWith('/api/v1/') && path !== '/api/v1/config'
+  const headers = isPractice ? {'X-ERT-Practice-Role':practiceRole} : {}
+  const response = await fetch(isPractice ? path.replace('/api/v1/','/api/practice/v1/') : path, data === undefined
+    ? {cache:'no-store',headers}
+    : {method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(data)})
   const result = await response.json()
   if (!response.ok) throw Object.assign(new Error(result.error), {status: response.status})
   return result
@@ -101,14 +105,14 @@ const sessionIdentity = row => JSON.stringify([row.className, row.sessionDate, r
 async function saveAttendance(job, data) {
   const session = {className:data.className, attendees:Number(data.attendees), sessionDate:data.sessionDate, slot:Number(data.slot)}
   const entry = request(job, 'attendance_batch', {entries:[session]})
-  const key = JSON.stringify([actor.id, job.id])
+  const key = JSON.stringify([actor.id, job.id, Boolean(config.practice)])
   const expires = Date.now() + 72 * 60 * 60 * 1000
   const prior = await draftsFor(actor.id)
-  if (prior.some(row => row.entry.jobId === job.id && row.key !== key)) {
+  if (prior.some(row => row.entry.jobId === job.id && Boolean(row.practice) === Boolean(config.practice) && row.key !== key)) {
     throw new Error('Sync the older saved draft for this job first.')
   }
   await updateDraft(key, saved => {
-    if (!saved || saved.expires <= Date.now()) return {key, actorId:actor.id, entry, expires}
+    if (!saved || saved.expires <= Date.now()) return {key, actorId:actor.id, practice:Boolean(config.practice), entry, expires}
     if (saved.sealed || saved.blocked || saved.entry.version !== job.version) {
       throw new Error('Sync or resolve the pending submission for this job first.')
     }
@@ -124,16 +128,33 @@ async function saveAttendance(job, data) {
   await renderDrafts()
 }
 
+async function saveSuggestion(slot,version,dates) {
+  const entry = {vesselId:slot.vesselId,cohort:'B',year:config.planningYear,version,
+    action:'suggest_crew_b',operationId:crypto.randomUUID(),data:dates}
+  const key = JSON.stringify([actor.id,'Crew B',slot.vesselId,entry.year,Boolean(config.practice)])
+  await updateDraft(key,saved => {
+    if (saved && saved.expires > Date.now()) throw new Error('Review or sync your saved Crew B suggestion first.')
+    return {key,actorId:actor.id,practice:Boolean(config.practice),vessel:slot.vessel,entry,
+      expires:Date.now()+72*60*60*1000}
+  })
+  say('Crew B suggestion saved on this device for sync.')
+  await sync()
+  await renderDrafts()
+}
+
 async function sync() {
   if (!navigator.onLine || offlinePack || syncing || !actor || config?.mode !== 'synthetic') return
   syncing = true
   try {
     const rows = await draftsFor(actor.id)
     let changed = false
+    let proposed = false
     for (const row of rows) {
+      if (Boolean(row.practice) !== Boolean(config.practice)) continue
+      const proposal = row.entry.action === 'suggest_crew_b'
       if (row.expires <= Date.now()) {
         await deleteDraft(row.key, row.entry.operationId)
-        say('An offline attendance draft expired. Check your training notes before entering it again.')
+        say('An offline draft expired. Review your notes before re-entering it.')
         continue
       }
       const operationId = row.entry.operationId
@@ -141,12 +162,13 @@ async function sync() {
         const current = await updateDraft(row.key, candidate => candidate?.entry.operationId === operationId
           ? {...candidate, sealed:true} : undefined)
         if (!current) continue
-        await get('/api/v1/commands', current.entry)
+        await get(proposal ? '/api/v1/scheduling/crew-b-suggestion' : '/api/v1/commands',current.entry)
+        proposed ||= proposal
         await deleteDraft(row.key, operationId)
         changed = true
       } catch (error) {
         if (!error.status) {
-          say('Attendance is on this device. Sync will retry when you reconnect.')
+          say('The draft is on this device. Sync will retry when you reconnect.')
           break
         }
         if (error.status === 401) {
@@ -154,7 +176,7 @@ async function sync() {
           break
         }
         if (error.status >= 500) {
-          say('Attendance is on this device. The service is temporarily unavailable.')
+          say('The draft is on this device. The service is temporarily unavailable.')
           break
         }
         say('Draft needs review. ' + error.message)
@@ -162,7 +184,7 @@ async function sync() {
       }
     }
     if (changed) {
-      say('Attendance synchronized.')
+      say(proposed ? 'Crew B dates submitted for owner approval.' : 'Attendance synchronized.')
       await refresh()
     }
   } finally { syncing = false }
@@ -171,7 +193,7 @@ async function sync() {
 async function renderDrafts() {
   $('pending-drafts')?.remove()
   if (!actor || config?.mode !== 'synthetic') return
-  const rows = await draftsFor(actor.id)
+  const rows = (await draftsFor(actor.id)).filter(row=>Boolean(row.practice) === Boolean(config.practice))
   if (!rows.length) return
   const section = node('section')
   section.id = 'pending-drafts'
@@ -179,7 +201,10 @@ async function renderDrafts() {
   for (const row of rows) {
     const entries = row.entry.data.entries ?? [row.entry.data]
     const line = node('ul')
-    for (const session of entries) line.append(node('li', session.className + ' · ' + session.sessionDate +
+    if (row.entry.action === 'suggest_crew_b') {
+      const {startsOn,endsOn} = row.entry.data
+      line.append(node('li',row.vessel + ' · Crew B · ' + startsOn + ' to ' + endsOn))
+    } else for (const session of entries) line.append(node('li', session.className + ' · ' + session.sessionDate +
       ' · Session ' + (session.slot ?? 1) + ' · ' + session.attendees + ' recorded'))
     if (row.blocked) line.append(node('li', row.blocked))
     const discard = button('Discard this draft', async () => {
@@ -203,6 +228,7 @@ async function equipmentInventory() {
   search.placeholder = 'Search barcode or name'
   search.setAttribute('aria-label', 'Search equipment')
   const results = node('div')
+  results.className = 'actions'
   const item = node('div')
   const list = () => {
     const query = search.value.trim().toUpperCase()
@@ -246,7 +272,11 @@ async function equipmentInventory() {
       node('p','Inspection ' + (asset.inspectionDate ?? 'unset') + ' · Expiration ' + (asset.expirationDate ?? 'unset')),
       controls, editor(asset), move, node('h3','Movement history'), history)
   }
-  panel.replaceChildren(node('h2', 'Equipment'), search, results, editor(null), item)
+  const tools = node('div')
+  tools.className = 'toolbar'
+  tools.append(field('Search Equipment','input','equipmentSearch',{type:'search'}))
+  tools.firstChild.replaceChild(search,tools.firstChild.lastChild)
+  panel.replaceChildren(node('h2', 'Equipment'), tools, results, editor(null), item)
   list()
 }
 
@@ -363,31 +393,53 @@ async function draftEditor(data,vessel,saved) {
   return editor
 }
 
-async function annualSchedule(selection = {}) {
+function dateForm(title,dates,save,label = 'Save Dates') {
+  const disclosure = form(title,[
+    field('Start Date','input','startsOn',{type:'date',required:true,value:dates?.startsOn ?? ''}),
+    field('End Date','input','endsOn',{type:'date',required:true,value:dates?.endsOn ?? ''})
+  ],save)
+  disclosure.className = 'date-editor'
+  const content = disclosure.querySelector('form')
+  const actions = node('div')
+  actions.className = 'actions'
+  const submit = content.querySelector('button')
+  submit.textContent = label
+  actions.append(submit,button('Cancel',() => {
+    content.reset()
+    disclosure.open = false
+    disclosure.querySelector('summary').focus()
+  }))
+  content.append(actions)
+  return disclosure
+}
+
+async function annualSchedule(selection = {}, target) {
   const path = '/api/v1/owner/scheduling'
   const data = await get(path + (selection.year ? '?year=' + encodeURIComponent(selection.year) : ''))
-  showPanel('annual-panel')
-  const panel = $('annual-panel')
+  if (!target) showPanel('annual-panel')
+  const panel = target ?? $('annual-panel')
   const vessel = data.vessels.find(row => row.vesselId === selection.vesselId) ?? data.vessels[0]
   if (!vessel) return panel.replaceChildren(node('h2','Annual scheduling'),node('p','No vessels are available.'))
   const cohort = selection.cohort ?? 'A'
   const cycle = data.cycles.find(row => row.vesselId === vessel.vesselId && row.cohort === cohort)
   const yearChoice = field('Training year','input','year',{type:'number',min:2000,max:data.activeYear,value:data.year,required:true})
   const vesselChoice = choice('Vessel',data.vessels.map(({vesselId,vessel}) => ({id:vesselId,name:vessel})),vessel.vesselId)
-  const crewChoice = choice('Annual training cycle',[{id:'A',name:'Crew A'},{id:'B',name:'Crew B'}],cohort)
-  const filters = node('form')
-  const submitFilters = node('button','Open cycle')
-  filters.append(yearChoice,vesselChoice,crewChoice,submitFilters)
-  filters.addEventListener('submit', event => {
-    event.preventDefault()
-    annualSchedule({year:Number(yearChoice.lastChild.value),vesselId:vesselChoice.lastChild.value,
-      cohort:crewChoice.lastChild.value}).catch(error => say(error.message))
-  })
-  panel.replaceChildren(node('h2','Annual scheduling'),filters,
-    node('h3',vessel.vessel + ' · Crew ' + cohort + ' · ' + data.year),
-    node('p',(cycleNames[cycle?.status] ?? 'Awaiting current rotation dates') +
+  const crewChoice = choice('Crew',[{id:'A',name:'Crew A'},{id:'B',name:'Crew B'}],cohort)
+  const filters = node('div')
+  filters.className = 'toolbar'
+  if (!target) {
+    filters.append(yearChoice,vesselChoice,crewChoice)
+    filters.addEventListener('change', () => {
+      annualSchedule({year:Number(yearChoice.lastChild.value),vesselId:vesselChoice.lastChild.value,
+        cohort:crewChoice.lastChild.value}).catch(error => say(error.message))
+    })
+  }
+  panel.replaceChildren(node('h2',target ? vessel.vessel : 'Schedule & Approvals'),filters,
+    node('h3',(target ? '' : vessel.vessel + ' · ') + 'Crew ' + cohort + ' · ' + data.year),
+    node('p',(cycleNames[cycle?.status] ?? 'Awaiting rotation dates') +
       (cycle?.startsOn ? ' · ' + cycle.startsOn + ' to ' + cycle.endsOn : '')))
   const schedule = node('dl')
+  schedule.className = 'crew-overview'
   for (const {id,name} of [{id:'A',name:'Crew A'},{id:'B',name:'Crew B'}]) {
     const row = data.cycles.find(row => row.vesselId === vessel.vesselId && row.cohort === id)
     const completed = data.training?.some(job => job.vesselId === vessel.vesselId && job.crew === id + ' Crew')
@@ -397,15 +449,15 @@ async function annualSchedule(selection = {}) {
   }
   panel.append(schedule)
   const suggestions = data.cycles.filter(row => row.suggestion)
-  if (suggestions.length) {
+  if (!target && suggestions.length) {
     const review = node('section')
-    review.append(node('h3','Crew B suggestions awaiting approval'))
+    review.append(node('h3','Crew B Suggestions Awaiting Approval'))
     for (const row of suggestions) review.append(button(row.vessel + ' · ' +
       row.suggestion.startsOn + ' to ' + row.suggestion.endsOn, () =>
       annualSchedule({year:data.year,vesselId:row.vesselId,cohort:'B'})))
     filters.before(review)
   }
-  if (data.followUps?.length) {
+  if (!target && data.followUps?.length) {
     const queue = node('details')
     queue.append(node('summary','Rotation follow-up (' + data.followUps.length + ')'))
     const list = node('ul')
@@ -445,18 +497,18 @@ async function annualSchedule(selection = {}) {
       say('Saved ' + result.name + ' to the staging archive folder.')
     }))
   }
-  panel.append(links)
+  if (!target && !config.practice) panel.append(links)
   if (data.year !== data.activeYear || cycle?.status === 'completed') return
   const save = action => async fields => {
     try {
       await get(path,{action,year:data.year,vesselId:vessel.vesselId,cohort,version:cycle?.version ?? 0,
         operationId:crypto.randomUUID(),data:fields})
     } catch (error) {
-      if (error.status === 409) await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort})
+      if (error.status === 409) await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort},target)
       throw error
     }
-    await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort})
     await refresh()
+    await annualSchedule({year:data.year,vesselId:vessel.vesselId,cohort},target)
     say('Schedule saved.')
   }
   const dates = () => [
@@ -466,10 +518,13 @@ async function annualSchedule(selection = {}) {
   if (cycle?.suggestion) {
     const proposal = cycle.suggestion
     const review = node('section')
-    review.append(node('h3','Review Crew B dates'),
-      node('p',proposal.instructor + ' suggested ' + proposal.startsOn + ' to ' + proposal.endsOn),
-      button('Approve suggested dates', () => save('approve_suggestion')({}),true),
-      button('Decline suggestion', () => save('decline_suggestion')({})))
+    const actions = node('div')
+    actions.className = 'actions'
+    actions.append(button('Approve Suggested Dates',() => save('approve_suggestion')({}),true),
+      button('Reject Suggestion',() => save('decline_suggestion')({})))
+    review.append(node('h3','Review Crew B Dates'),
+      node('p',proposal.instructor + ' suggested ' + proposal.startsOn + ' to ' + proposal.endsOn),actions,
+      dateForm('Edit and Approve',proposal,save('approve_suggestion'),'Approve Edited Dates'))
     panel.append(review)
   }
   if (cycle?.request) {
@@ -486,16 +541,14 @@ async function annualSchedule(selection = {}) {
       panel.append(button('Record request sent', () => save('log_request_sent')({})))
     }
   }
-  panel.append(
+  const editDates = dateForm((cycle?.startsOn ? 'Edit' : 'Add') + ' Crew ' + cohort + ' Dates',cycle,save('confirm_dates'))
+  if (target) editDates.open = true
+  panel.append(editDates,
     form('Prepare a request for rotation dates',[
       select('Contact type','contactKind',['vessel','fleet']),
       field('Contact name','input','contact',{required:true,maxLength:100,value:cycle?.request?.contact ?? ''})
     ],save('request_dates')),
-    form('Record tentative dates', dates(),save('record_dates')),
-    form('Set Crew ' + cohort + ' dates',[
-      ...dates(),field('Confirmation source (optional)','input','source',{maxLength:120,
-        value:cycle?.request?.contact ?? cycle?.confirmation?.source ?? ''})
-    ],save('confirm_dates'))
+    form('Record tentative dates', dates(),save('record_dates'))
   )
   if (vessel.instructors.length) {
     const instructor = choice('Instructor',vessel.instructors,cycle?.instructorId)
@@ -506,35 +559,31 @@ async function annualSchedule(selection = {}) {
   if (cycle?.confirmation && jobs.length) {
     const completion = choice('Training completion',jobs.map(job => ({id:job.id,name:'Completed ' + job.completedOn})))
     completion.lastChild.name = 'jobId'
-    panel.append(form('Close the annual cycle',[completion],save('complete_cycle')))
+    panel.append(form('Record Crew Completion',[completion],save('complete_cycle')))
   }
 }
 
 async function show(job, slot) {
   opened = slot ? slot.vesselId + '-' + slot.cohort : job.id
-  for (const item of $('jobs').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item.dataset.id === opened))
+  for (const item of $('jobs').querySelectorAll('button[data-id]')) item.setAttribute('aria-pressed', String(item.dataset.id === opened))
   const region = $('detail')
   region.replaceChildren(node('h2',slot?.vessel ?? job.vessel),node('p',
-    slot ? 'Crew ' + slot.cohort + ' · ' + availabilityNames[slot.availability]
+    slot ? 'Crew ' + slot.cohort + ' · ' + (slot.windowStatus === 'future' ? 'Upcoming' : availabilityNames[slot.windowStatus ?? slot.availability])
       : job.crew + ' · ' + trainingStatus(job)))
   if (slot?.canSuggest) {
     const path = '/api/v1/scheduling/crew-b-suggestion'
     const selection = opened
-    const {version,suggestion} = await get(path + '?vesselId=' + encodeURIComponent(slot.vesselId))
+    const {version,suggestion,crewA} = await get(path + '?vesselId=' + encodeURIComponent(slot.vesselId))
     if (opened !== selection) return
+    region.append(node('p',crewA ? 'Crew A · ' + crewA.startsOn + ' to ' + crewA.endsOn : 'Crew A dates are not confirmed.'))
     if (suggestion) region.append(node('p','Awaiting owner approval · ' +
       suggestion.startsOn + ' to ' + suggestion.endsOn))
-    region.append(form('Suggest Crew B dates for approval',[
-      field('Suggested start','input','startsOn',{type:'date',required:true,value:suggestion?.startsOn ?? ''}),
-      field('Suggested end','input','endsOn',{type:'date',required:true,value:suggestion?.endsOn ?? ''})
-    ],async data => {
-      await get(path,{vesselId:slot.vesselId,cohort:'B',year:config.planningYear,version,
-        action:'suggest_crew_b',operationId:crypto.randomUUID(),data})
-      await refresh()
-      say('Crew B dates submitted for owner approval.')
-    }))
+    const suggest = dateForm('Suggest Crew B Dates for Approval',suggestion,
+      data => saveSuggestion(slot,version,data),'Submit for Approval')
+    suggest.open = true
+    region.append(suggest)
   }
-  if (!job) return
+  if (!job) { await renderDrafts(); return }
   if (slot && slot.availability !== 'unavailable') region.append(node('p',trainingStatus(job)))
   const selection = opened
   region.append(node('p', job.startsOn ? job.startsOn + ' to ' + job.endsOn : 'Annual rotation'))
@@ -596,7 +645,7 @@ async function show(job, slot) {
       data => command(job, 'expense', {...data, cents:Math.round(Number(data.amount) * 100)})))
     }
   }
-  if (job.status === 'completed') {
+  if (job.status === 'completed' && !config.practice) {
     const log = node('a', 'Download attendance summary CSV')
     log.href = '/api/v1/jobs/' + job.id + '/training-log'
     region.append(log)
@@ -625,7 +674,7 @@ async function show(job, slot) {
 async function packJob(job) {
   const view = {id:job.id, vessel:job.vessel, crew:job.crew, status:job.status, instructorId:actor.id,
     startsOn:job.startsOn, endsOn:job.endsOn, version:job.version}
-  await localData('readwrite', store => store.put({key:packKey, actorId:actor.id, job:view,
+  await localData('readwrite', store => store.put({key:packKey, actorId:actor.id, practice:Boolean(config.practice), job:view,
     expires:Date.now()+72*60*60*1000}), 'job-packs')
   say('Synthetic job downloaded. You can reopen it offline on this device.')
 }
@@ -637,7 +686,7 @@ async function openPack() {
     return
   }
   offlinePack = true
-  config = {mode:'synthetic'}
+  config = {mode:'synthetic',practice:Boolean(pack.practice)}
   actor = {id:pack.actorId, role:'instructor'}
   jobs = [pack.job]
   opened = pack.job.id
@@ -648,28 +697,47 @@ async function openPack() {
   await renderJobs()
 }
 
+const fleetName = id => ({'demo-north':'North Fleet','demo-south':'South Fleet'})[id] ?? String(id ?? '').toUpperCase()
+
+function refreshFleetFilter() {
+  const filter = $('fleet-filter')
+  const selected = filter.value
+  const ids = [...new Set([...season,...jobs].map(row=>row.fleetId).filter(Boolean))].sort()
+  filter.replaceChildren(node('option','All Fleets'))
+  filter.options[0].value = ''
+  for (const id of ids) {
+    const item = node('option',fleetName(id))
+    item.value = id
+    filter.append(item)
+  }
+  filter.value = ids.includes(selected) ? selected : ''
+}
+
 async function refresh() {
   const [nextJobs,nextSeason] = await Promise.all([
     get('/api/v1/jobs'), actor.role === 'customer' ? [] : get('/api/v1/scheduling/season')
   ])
   jobs = nextJobs
   season = nextSeason
+  refreshFleetFilter()
   await renderJobs()
   const notices = $('schedule-notices')
   const changes = actor.role === 'instructor' ? await get('/api/v1/scheduling/notices') : []
   notices.hidden = changes.length === 0
-  notices.replaceChildren(node('h2','Schedule changes'), ...changes.map(change => node('p',
-    change.vessel + ' · Crew ' + change.cohort + ' · ' + (change.assignmentEnded ? 'Assignment ended' :
+  notices.replaceChildren(node('h2','Schedule Changes'), ...changes.map(change => node('p',
+    change.vessel + ' · Crew ' + change.cohort + ' · ' + (change.proposalRejected ? 'Suggestion rejected' :
+      change.assignmentEnded ? 'Assignment ended' :
       (cycleNames[change.status] ?? change.status) + ' · ' + change.startsOn + ' to ' + change.endsOn))))
 }
 async function renderJobs() {
   const filter = $('job-filter').value
+  const fleet = $('fleet-filter').value
   const query = $('vessel-search').value.trim().toLowerCase()
   const matches = (vessel,crew) => (vessel + ' ' + crew).toLowerCase().includes(query)
   const seasonView = !offlinePack && actor.role !== 'customer' && ['season','available','unavailable'].includes(filter)
   let entries
   if (seasonView) {
-    const groups = Map.groupBy(season, slot => slot.vesselId)
+    const groups = Map.groupBy(season.filter(slot=>!fleet || slot.fleetId === fleet), slot => slot.vesselId)
     entries = [...groups.values()].flatMap(slots => {
       const status = ['available','in_progress','pending','completed'].find(value =>
         slots.some(slot => slot.availability === value)) ?? 'unavailable'
@@ -678,7 +746,7 @@ async function renderJobs() {
       return matching.length ? [{vessel:slots[0].vessel,status,slots:matching}] : []
     }).sort((a,b) => Number(b.status === 'available') - Number(a.status === 'available') || a.vessel.localeCompare(b.vessel))
   } else {
-    entries = jobs.filter(job => matches(job.vessel,job.crew) && (offlinePack ||
+    entries = jobs.filter(job => (!fleet || job.fleetId === fleet) && matches(job.vessel,job.crew) && (offlinePack ||
       (filter === 'historical' ? job.year < config.planningYear :
         job.status === 'completed' && (actor.role === 'customer' || job.year === config.planningYear))))
       .sort((a,b) => (b.completedOn ?? '').localeCompare(a.completedOn ?? ''))
@@ -701,18 +769,48 @@ async function renderJobs() {
       continue
     }
     const group = node('section')
-    group.className = 'panel job-list'
-    group.append(node('h3',entry.vessel),node('p',availabilityNames[entry.status]))
+    group.className = 'vessel-row'
+    const identity = node('div')
+    identity.className = 'vessel-name'
+    identity.append(node('h3',entry.vessel),node('span',fleetName(entry.slots[0].fleetId)))
+    group.append(identity)
     for (const slot of entry.slots) {
       const job = byJob.get(slot.jobId)
-      addEntry(group,slot.vesselId + '-' + slot.cohort,'Crew ' + slot.cohort,
-        slot.availability !== 'unavailable' && job ? trainingStatus(job) : '',job,slot)
+      const crew = node('section')
+      crew.className = 'crew-cell'
+      const dates = slot.startsOn && slot.endsOn ? slot.startsOn + ' – ' + slot.endsOn : 'Dates needed'
+      const availability = slot.windowStatus === 'future' ? 'Upcoming' :
+        slot.windowStatus === 'available' ? 'Available' : 'Unavailable'
+      const badge = node('span',availability)
+      badge.className = 'badge ' + (slot.windowStatus ?? 'unavailable')
+      crew.append(node('strong','Crew ' + slot.cohort),node('span',dates),badge,
+        node('span',job ? trainingStatus(job) : 'Pending'))
+      if (slot.proposalPending) crew.append(node('span','Approval pending'))
+      if (actor.role === 'owner') {
+        const verb = config.mode === 'synthetic' ? (slot.startsOn ? 'Edit Dates' : 'Add Dates') : 'View Dates'
+        const edit = button(verb,async () => {
+          opened = undefined
+          const detail = $('detail')
+          await annualSchedule({vesselId:slot.vesselId,cohort:slot.cohort},detail)
+          detail.focus({preventScroll:true})
+          detail.scrollIntoView({block:'nearest'})
+        })
+        edit.setAttribute('aria-label',verb + ' for ' + slot.vessel + ' Crew ' + slot.cohort)
+        crew.append(edit)
+      } else {
+        addEntry(crew,slot.vesselId + '-' + slot.cohort,slot.canSuggest ? 'Suggest Crew B Dates' : 'View Crew ' + slot.cohort,
+          '',job,slot)
+      }
+      group.append(crew)
     }
     list.append(group)
   }
   if (!entries.length) list.append(node('p','No jobs match this view.'))
   if (selected) await show(selected.job,selected.slot)
-  else $('detail').replaceChildren(node('p','Select a crew to see its next steps.'))
+  else {
+    $('detail').replaceChildren(node('p','Select a crew to see its next steps.'))
+    await renderDrafts()
+  }
 }
 
 async function boot() {
@@ -722,7 +820,18 @@ async function boot() {
   const schedulingLink = new URLSearchParams(location.search).get('view') === 'annual-scheduling'
   $('microsoft').href = '/auth/microsoft' + (schedulingLink ? '?view=annual-scheduling' : '')
   $('key-label').hidden = config.local
-  try { actor = await get('/api/v1/me') } catch (error) {
+  try {
+    if (practiceRole) {
+      const role = practiceRole
+      practiceRole = null
+      const signed = await get('/api/v1/me')
+      if (signed.practiceAvailable) {
+        practiceRole = role
+        config = {...config,mode:'synthetic',practice:true,archiveDelivery:false}
+      }
+    }
+    actor = await get('/api/v1/me')
+  } catch (error) {
     if (error.status !== 401) throw error
     $('login').hidden = false
     $('workspace').hidden = true
@@ -732,9 +841,24 @@ async function boot() {
   }
   offlinePack = false
   $('sign-out').hidden = false
-  $('job-filter').options[0].textContent = config.planningYear + ' schedule'
+  $('job-filter').options[0].textContent = config.planningYear + ' Schedule'
   if (actor.role === 'customer') $('job-filter').value = 'completed'
   $('owner-tools').hidden = actor.role !== 'owner'
+  const practiceControls = $('practice-controls')
+  practiceControls.hidden = !actor.practiceAvailable
+  practiceControls.replaceChildren()
+  if (config.practice) {
+    const selectRole = choice('Practice Role',[
+      {id:'demo-owner',name:'Owner'},{id:'demo-instructor',name:'Assigned Instructor'},{id:'demo-other',name:'Other Instructor'}
+    ],practiceRole)
+    selectRole.lastChild.addEventListener('change',() => {
+      sessionStorage.setItem('ert-practice-role',selectRole.lastChild.value)
+      location.reload()
+    })
+    practiceControls.append(selectRole,button('Exit Practice',()=>{location.href = '/'}))
+  } else if (actor.practiceAvailable) {
+    practiceControls.append(button('Open Scheduling Practice',()=>{location.href = '/?practice=1'}))
+  }
   $('equipment-tab').hidden = config.mode !== 'synthetic'
   await localData('readwrite', store => {
     const found = store.get(packKey)
@@ -745,13 +869,13 @@ async function boot() {
   }, 'job-packs').catch(() => {})
   $('login').hidden = true
   $('workspace').hidden = false
-  $('identity').textContent = actor.name + (config.mode === 'synthetic' ? ' · Synthetic staging' : ' · SharePoint read-only')
+  $('identity').textContent = actor.name + (config.mode === 'synthetic' ? ' · Practice data' : ' · SharePoint read-only')
   await localData('readwrite', store => {
     const cursor = store.openCursor()
     cursor.onsuccess = () => {
       const row = cursor.result
       if (!row) return
-      if (row.value.actorId !== actor.id || row.value.expires <= Date.now()) row.delete()
+      if (row.value.expires <= Date.now()) row.delete()
       row.continue()
     }
     return cursor
@@ -785,6 +909,7 @@ $('job-tab').addEventListener('click', () => {
   showPanel('job-workspace')
 })
 $('job-filter').addEventListener('change', () => renderJobs().catch(error => say(error.message)))
+$('fleet-filter').addEventListener('change', () => renderJobs().catch(error => say(error.message)))
 $('vessel-search').addEventListener('input', () => renderJobs().catch(error => say(error.message)))
 $('annual-tab').addEventListener('click', () => annualSchedule().catch(error => say(error.message)))
 $('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))

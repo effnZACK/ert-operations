@@ -37,3 +37,14 @@ const sharedDraftRow = JSON.parse(sharedDraftRequirement.toString())
 assert.equal(sharedDraftRow.extends,draftRow.id)
 assert.ok(![...previous,...planningRows.map(row=>row.id),draftRow.id].includes(sharedDraftRow.id))
 console.log('2027 shared rotation drafts requirement verified.')
+
+const issue3Requirements = readFileSync(new URL('../docs/issue-3-requirements.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(issue3Requirements).digest('hex'), '4c0e14e0e7af552a28da3e67810e12d393ef9122e551a37796416fbc04677d57')
+const known = new Set([...previous,...planningRows.map(row=>row.id),draftRow.id,sharedDraftRow.id])
+const issue3Rows = issue3Requirements.toString().trim().split('\n').map(row=>JSON.parse(row))
+assert.equal(issue3Rows.length,3)
+for (const row of issue3Rows) {
+  assert.ok(known.has(row.extends) && !known.has(row.id))
+  known.add(row.id)
+}
+console.log('Issue 3 scheduling and visual requirements verified.')

@@ -52,7 +52,7 @@ try {
   assert.deepEqual((await (await call(schedule+'?year=2025',{cookie:owner})).json()).followUps,[])
   assert.equal((await call(schedule+'/archive-delivery',{cookie,data:{year:2026}})).status,403)
   assert.equal((await call(schedule+'/archive-delivery',{cookie:owner,data:{year:2026}})).status,404)
-  assert.match(await (await call('/?view=annual-scheduling')).text(),/Annual scheduling/)
+  assert.match(await (await call('/?view=annual-scheduling')).text(),/Vessel Jobs/)
   const approved = annual('confirm_dates',{startsOn:'2026-12-10',endsOn:'2026-12-22',source:'Fixture fleet'},0)
   assert.equal((await call(schedule,{cookie:owner,data:approved})).status,200)
   const assigned = annual('assign',{instructorId:'demo-instructor'},1)
@@ -158,6 +158,42 @@ try {
   const planAfterSave = await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()
   assert.deepEqual(planAfterSave.cycles,info.cycles)
   assert.equal(planAfterSave.writable,false)
+  const practice = '/api/practice/v1'
+  const as = (path,cookie,role,data) => fetch(readOnlyAddress+practice+path,{
+    method:data === undefined ? 'GET' : 'POST',
+    headers:{cookie,origin:readOnlyOrigin,'X-ERT-Practice-Role':role,'Content-Type':'application/json'},
+    body:data === undefined ? undefined : JSON.stringify(data)})
+  const rotate = (action,cohort,version,data,vesselId='vessel-1') => ({
+    action,cohort,version,data,vesselId,year:2027,operationId:randomUUID()})
+  const ownerSchedule = '/owner/scheduling'
+  const submit = '/scheduling/crew-b-suggestion'
+  const demoOwner = 'demo-owner'
+  const demoInstructor = 'demo-instructor'
+  const crewA = {startsOn:'2027-01-10',endsOn:'2027-01-12'}
+  const crewB = {startsOn:'2027-02-10',endsOn:'2027-02-12'}
+  assert.equal((await as('/jobs',instructor,demoOwner)).status,403)
+  assert.equal((await as(ownerSchedule,owner,demoOwner,rotate('assign','A',0,{instructorId:demoInstructor}))).status,200)
+  assert.equal((await as(ownerSchedule,owner,demoOwner,rotate('confirm_dates','A',1,crewA))).status,200)
+  assert.equal((await as(ownerSchedule,owner,demoOwner,rotate('confirm_dates','B',0,crewB))).status,200)
+  const proposed = rotate('suggest_crew_b','B',1,{startsOn:'2027-02-15',endsOn:'2027-02-17'})
+  assert.equal((await as(submit,secondDevice,'demo-other',proposed)).status,404)
+  assert.equal((await as(submit,secondDevice,demoInstructor,proposed)).status,200)
+  const replay = await (await as(submit,secondDevice,demoInstructor,proposed)).json()
+  assert.equal(replay.replayed,true)
+  const waiting = await (await as(ownerSchedule,owner,demoOwner)).json()
+  assert.equal(waiting.cycles.find(row=>row.cohort === 'B').startsOn,crewB.startsOn)
+  assert.equal((await as(ownerSchedule,owner,demoOwner,rotate('decline_suggestion','B',2,{}))).status,200)
+  assert.equal((await as(submit,secondDevice,demoInstructor,{...proposed,version:3,operationId:randomUUID()})).status,200)
+  const agreed = {startsOn:'2027-02-16',endsOn:'2027-02-18'}
+  assert.equal((await as(ownerSchedule,owner,demoOwner,rotate('approve_suggestion','B',4,agreed))).status,200)
+  const persisted = await (await as(ownerSchedule,secondDevice,demoOwner)).json()
+  assert.equal(persisted.cycles.find(row=>row.cohort === 'B').startsOn,agreed.startsOn)
+  const notices = await (await as('/scheduling/notices',secondDevice,demoInstructor)).json()
+  assert.ok(notices.some(row=>row.cohort === 'B' && row.startsOn === agreed.startsOn))
+  assert.ok(notices.some(row=>row.proposalRejected))
+  assert.equal((await (await fetch(drafts,{headers:{cookie:owner}})).json())[0].windows.A.startsOn,windows.A.startsOn)
+  assert.deepEqual((await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()).cycles,info.cycles)
+  console.log('Isolated practice passed across signed sessions: owner edit, instructor proposal replay, reject, edit and approve, notices and real read-only boundary.')
   console.log('External HTTP verification passed: Microsoft return path, read-only follow-up and instructor denial.')
 } finally {
   readOnly.close()
