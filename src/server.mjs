@@ -124,11 +124,11 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return send(res, 200, {ok: true})
       }
       if (req.method === 'GET' && path === '/auth/microsoft' && entra) {
-        const {transaction, url} = entra.begin()
+        const {transaction, url:authorizeUrl} = entra.begin()
         const token = newToken()
         const returnTo = url.searchParams.get('view') === 'annual-scheduling' ? '/?view=annual-scheduling' : '/'
         bounded(flows, token, {...transaction,returnTo}, 300000)
-        res.writeHead(302, {Location: url, 'Set-Cookie': cookie.set(token, 300)})
+        res.writeHead(302, {Location: authorizeUrl, 'Set-Cookie': cookie.set(token, 300)})
         return res.end()
       }
       if (req.method === 'GET' && path === '/auth/callback' && entra) {

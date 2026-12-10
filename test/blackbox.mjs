@@ -89,3 +89,50 @@ try {
   server.close()
   await once(server,'close')
 }
+
+const readOnlyOrigin = 'https://ert-fixture.test'
+const vessels = [{vesselId:'1',vessel:'Northstar',fleetId:'fleet-fixture'},
+  {vesselId:'2',vessel:'Harbor Light',fleetId:'fleet-fixture'}]
+const jobs = [{id:'legacy',vesselId:'1',vessel:'Northstar',fleetId:'fleet-fixture',crew:'A',year:2025,
+  startsOn:'2025-11-01',endsOn:'2025-11-09',status:'assigned',instructorId:'instructor',claimable:false}]
+const entra = {
+  begin:()=>({transaction:{state:'fixture'},url:'https://login.fixture.test'}),
+  finish:async code => code === 'owner' ? {id:'owner',role:'owner',scopes:[]} :
+    {id:'instructor',role:'instructor',scopes:[{vesselId:'1',fleetId:'fleet-fixture'}]}
+}
+const readOnly = createServer({mode:'sharepoint_readonly',origin:readOnlyOrigin,entra,
+  readJobs:async()=>({vessels,jobs,issues:{}}),clock:()=>new Date('2026-12-10T18:00:00Z')})
+readOnly.listen(0,'127.0.0.1')
+await once(readOnly,'listening')
+const readOnlyAddress = 'http://127.0.0.1:' + readOnly.address().port
+const scheduling = '/api/v1/owner/scheduling'
+
+async function microsoftSession(role,view) {
+  const start = await fetch(readOnlyAddress+'/auth/microsoft?view='+encodeURIComponent(view),{redirect:'manual'})
+  assert.equal(start.status,302)
+  assert.equal(start.headers.get('location'),'https://login.fixture.test')
+  const cookie = start.headers.get('set-cookie').split(';')[0]
+  const result = await fetch(readOnlyAddress+'/auth/callback?code='+role+'&state=fixture',{headers:{cookie},redirect:'manual'})
+  assert.equal(result.status,303)
+  assert.equal(result.headers.get('location'),view === 'annual-scheduling' ? '/?view=annual-scheduling' : '/')
+  return result.headers.get('set-cookie').split(';')[0]
+}
+
+try {
+  const owner = await microsoftSession('owner','annual-scheduling')
+  const info = await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()
+  assert.equal(info.writable,false)
+  assert.equal(info.followUps.length,4)
+  assert.ok(info.followUps.every(row=>row.reason==='missing_cycle'))
+  const denied = await fetch(readOnlyAddress+scheduling,{method:'POST',
+    headers:{cookie:owner,origin:readOnlyOrigin,'Content-Type':'application/json'},body:'{}'})
+  assert.equal(denied.status,403)
+  const instructor = await microsoftSession('instructor','https://example.com')
+  assert.equal((await fetch(readOnlyAddress+scheduling,{headers:{cookie:instructor}})).status,403)
+  const history = await (await fetch(readOnlyAddress+'/api/v1/jobs',{headers:{cookie:instructor}})).json()
+  assert.equal(history[0].historical,true)
+  console.log('External HTTP verification passed: Microsoft return path, read-only follow-up and instructor denial.')
+} finally {
+  readOnly.close()
+  await once(readOnly,'close')
+}
