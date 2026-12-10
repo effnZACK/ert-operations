@@ -171,7 +171,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       }
       const actor = active(sessions, cookie.token)?.actor
       if (!actor) throw new Fault(401, 'Sign in to continue')
-      if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name, role: actor.role})
+      if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'), role: actor.role})
       if (path === '/api/v1/scheduling/notices' && req.method === 'GET') {
         return send(res, 200, db && actor.role === 'instructor' ? db.annual.notices(actor) : [])
       }
@@ -304,7 +304,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     tenant: env.ERT_ENTRA_TENANT, clientId: env.ERT_ENTRA_CLIENT, credential:credential('ERT_ENTRA'),
     mapping: JSON.parse(env.ERT_ENTRA_ACTORS ?? '{}'), origin
   })
-  const readJobs = mode === 'sharepoint_readonly' && createSharePointReader(JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),
+  const readJobs = mode === 'sharepoint_readonly' && createSharePointReader({...JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),deniedList:env.ERT_GRAPH_DENIED_LIST},
     workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, credential('ERT_GRAPH')))
   let deliverArchive
   if (env.ERT_ARCHIVE_MODE) {

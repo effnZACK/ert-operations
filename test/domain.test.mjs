@@ -396,3 +396,33 @@ test('grant helper pins the ERT reader, role and four approved lists', async () 
   await assert.rejects(stagingListGrants(['grant','boats'],'fixture',async ()=>
     Response.json({value:[], '@odata.nextLink':'https://other.example'})),/listing is incomplete/)
 })
+
+test('configured SharePoint control must deny the same token before any approved read', async () => {
+  const cfg = {site:'fixture.sharepoint.com,11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222',
+    equipmentSite:'fixture.sharepoint.com,11111111-1111-1111-1111-111111111111,66666666-6666-6666-6666-666666666666',
+    boats:'33333333-3333-3333-3333-333333333333', schedule:'44444444-4444-4444-4444-444444444444',
+    tracker:'55555555-5555-5555-5555-555555555555', fleetAssignments:'77777777-7777-7777-7777-777777777777',
+    deniedList:'88888888-8888-8888-8888-888888888888'}
+  const calls = []
+  let status = 403
+  const read = createSharePointReader(cfg,async ()=>'fixture-token',async (url,options)=>{
+    assert.equal(url.origin,'https://graph.microsoft.com')
+    assert.equal(options.headers.Authorization,'Bearer fixture-token')
+    assert.equal(options.redirect,'error')
+    const id = url.pathname.split('/').at(-2)
+    calls.push(id)
+    if(id === cfg.deniedList) {
+      assert.equal(url.searchParams.get('$select'),'id')
+      assert.equal(url.searchParams.get('$top'),'1')
+      return new Response(null,{status})
+    }
+    return Response.json({value:[]})
+  })
+  assert.equal((await read(date)).issues.outsideListDenied,true)
+  assert.deepEqual(calls,[cfg.deniedList,cfg.boats,cfg.schedule,cfg.tracker,cfg.fleetAssignments])
+  calls.length = 0
+  status = 200
+  await assert.rejects(read(date),{status:502})
+  assert.deepEqual(calls,[cfg.deniedList])
+  assert.throws(()=>createSharePointReader({...cfg,deniedList:cfg.boats},async ()=>'fixture-token'),/outside the approved bindings/)
+})

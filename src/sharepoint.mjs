@@ -103,6 +103,11 @@ export function createSharePointReader(config, getToken, request = fetch) {
       Object.keys(listFields).some(name => !guid.test(config[name] ?? ''))) {
     throw new Error('Set explicit training and equipment sites and four SharePoint list bindings')
   }
+  const controlList = config.deniedList
+  if (controlList && (!guid.test(controlList) ||
+      Object.keys(listFields).some(binding => config[binding].toLowerCase() === controlList.toLowerCase()))) {
+    throw new Error('The denied SharePoint list must be outside the approved bindings')
+  }
   const crosswalk = config.vesselLocations ?? {}
   const grants = config.rotationAssignments ?? {}
   if (typeof crosswalk !== 'object' || Array.isArray(crosswalk) ||
@@ -144,8 +149,20 @@ export function createSharePointReader(config, getToken, request = fetch) {
   }
   return async function snapshot(today) {
     const token = await getToken()
+    if (controlList) {
+      const control = new URL('sites/' + config.site + '/lists/' + controlList + '/items',base)
+      control.searchParams.set('$select','id')
+      control.searchParams.set('$top','1')
+      const response = await request(control,{
+        headers:{Authorization:'Bearer ' + token},redirect:'error',signal:AbortSignal.timeout(8000)
+      })
+      await response.body?.cancel()
+      if (response.status !== 403) throw new Fault(502,'SharePoint could not verify the reader access boundary')
+    }
     const pairs = await Promise.all(Object.keys(listFields).map(async name => [name, await list(name, token)]))
-    return reconcileTraining(Object.fromEntries(pairs), crosswalk, grants, today)
+    const result = reconcileTraining(Object.fromEntries(pairs), crosswalk, grants, today)
+    if (controlList) result.issues.outsideListDenied = true
+    return result
   }
 }
 
