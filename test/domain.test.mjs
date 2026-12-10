@@ -525,3 +525,33 @@ test('shared planning drafts use one private blob and merge concurrent vessel up
   await assert.rejects(phone.save(owner,'1',0,dates),{status:409})
   assert.equal((await phone.read(owner)).find(row=>row.vesselId === '1').windows.A,null)
 })
+
+test('2027 publication review preserves history and separates missing and blocked crew records', async () => {
+  const {rotationPublicationReview} = await import('../src/rotation-publication-review.mjs')
+  const vessels = [
+    {vesselId:'1',vessel:'Northstar',fleetId:'north'},
+    {vesselId:'2',vessel:'Harbor Light',fleetId:'north'},
+    {vesselId:'3',vessel:'Lake Meridian',fleetId:null},
+    {vesselId:'4',vessel:'Port Light',fleetId:'north'}
+  ]
+  const job = (vesselId, crew, extra = {}) => ({vesselId,crew,year:2027,status:'available',...extra})
+  const jobs = [
+    job('1','Crew A',{year:2026,status:'completed'}),
+    job('1','Crew B',{status:'in_progress',instructorId:'fixture-instructor'}),
+    job('2','Crew A'),job('2','A Crew'),
+    job('2','Crew B',{startsOn:'2026-12-30',endsOn:'2027-01-02'}),
+    job('4','Crew A'),job('4','Crew B',{status:'needs_review'}),
+    job('4','Crew C'),job('1','Crew A',{year:null})
+  ]
+  const input = {vessels,jobs,issues:{invalidWindows:1,outsideListStatus:404}}
+  const original = structuredClone(input)
+  const report = rotationPublicationReview(input,2027)
+  assert.equal(report.historyRows,1)
+  assert.equal(report.unknownYearRows,1)
+  assert.equal(report.unmatchedYearRows,1)
+  assert.deepEqual(report.counts,{missing:1,existing:1,protected:1,duplicate:1,fleet_review:2,source_review:2})
+  assert.deepEqual(report.sourceWarnings,{invalidWindows:1})
+  assert.deepEqual(report.rows[0].slots,[{crew:'A',status:'missing'},{crew:'B',status:'protected'}])
+  assert.ok(!JSON.stringify(report).includes('fixture-instructor'))
+  assert.deepEqual(input,original)
+})

@@ -203,7 +203,10 @@ try {
       '/api/v1/jobs':[],
       '/api/v1/scheduling/season':[],
       '/api/v1/owner/scheduling':{year:2027,activeYear:2027,writable:false,planningProfile:profile,sharedDrafts:shared,
-        vessels:[{vesselId:'fixture-1',vessel:'Northstar'}],cycles:[]}
+        vessels:[{vesselId:'fixture-1',vessel:'Northstar'}],cycles:[],
+        publicationReview:{year:2027,vesselCount:1,historyRows:2,counts:{missing:2,existing:0,
+          protected:0,duplicate:0,fleet_review:0,source_review:0},sourceWarnings:{},
+          rows:[{vessel:'Northstar',slots:[{crew:'A',status:'missing'},{crew:'B',status:'missing'}]}]}}
     }
     assert.equal(route.request().method(),'GET')
     assert.ok(Object.hasOwn(fixtures,path),path)
@@ -211,6 +214,11 @@ try {
   })
   await planning.goto(origin+'/?view=annual-scheduling')
   await planning.getByRole('heading',{name:'2027 planning draft'}).waitFor()
+  await planning.getByText('SharePoint Record Check',{exact:true}).click()
+  await planning.getByText('2027 · 1 vessels · 2 earlier rotations retained',{exact:true}).waitFor()
+  await planning.getByText('Northstar · Crew A: Missing record · Crew B: Missing record',{exact:true}).waitFor()
+  await geometry(planning)
+  await capture(planning,'06-read-only-record-check-mobile')
   await planning.getByLabel('Crew A start').fill('2027-03-01')
   await planning.getByRole('button',{name:'Save draft'}).click()
   await planning.getByText('Enter both Crew A dates', {exact:false}).waitFor()

@@ -14,6 +14,8 @@ import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
 import {createRotationDraftStore} from './rotation-drafts.mjs'
 
+import {rotationPublicationReview} from './rotation-publication-review.mjs'
+
 const files = new Map(Object.entries({
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
@@ -265,7 +267,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
           const format = url.searchParams.get('archive')
           if (!db) {
             if (format) throw new Fault(403,'Archive export is available in synthetic staging')
-            const {vessels = [],jobs} = await snapshot()
+            const {vessels = [],jobs,issues} = await snapshot()
             const activeYear = scheduleYear
             const cycles = yearProjection(jobs.filter(job => job.year === year),today).map(job => ({
               vesselId:job.vesselId,cohort:crewCode(job.crew),
@@ -275,6 +277,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
             return send(res,200,{year,activeYear,writable:false,vessels,cycles,
               planningProfile:year === activeYear ? actor.planningProfile : undefined,
               sharedDrafts:Boolean(year === activeYear && rotationDrafts && actor.planningProfile),
+              publicationReview:year === activeYear ? rotationPublicationReview({vessels,jobs,issues},year) : undefined,
               followUps:year === activeYear ? rotationFollowUps(vessels,jobs,[],today,year) : []})
           }
           if (format === 'pdf') {

@@ -127,9 +127,14 @@ try {
   const info = await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()
   assert.equal(info.writable,false)
   assert.equal(info.sharedDrafts,true)
+  assert.equal(info.publicationReview.year,2027)
+  assert.equal(info.publicationReview.vesselCount,2)
+  assert.equal(info.publicationReview.historyRows,1)
+  assert.equal(info.publicationReview.counts.missing,4)
   assert.equal(info.planningProfile,'signed-fixture-profile')
   const past = await (await fetch(readOnlyAddress+scheduling+'?year=2025',{headers:{cookie:owner}})).json()
   assert.equal(past.planningProfile,undefined)
+  assert.equal(past.publicationReview,undefined)
   assert.equal(info.followUps.length,4)
   assert.ok(info.followUps.every(row=>row.reason==='missing_cycle'))
   const denied = await fetch(readOnlyAddress+scheduling,{method:'POST',
@@ -157,6 +162,7 @@ try {
   assert.equal((await edit(secondDevice,{...change,windows:{A:null,B:null}})).status,409)
   const planAfterSave = await (await fetch(readOnlyAddress+scheduling,{headers:{cookie:owner}})).json()
   assert.deepEqual(planAfterSave.cycles,info.cycles)
+  assert.deepEqual(planAfterSave.publicationReview,info.publicationReview)
   assert.equal(planAfterSave.writable,false)
   const practice = '/api/practice/v1'
   const as = (path,cookie,role,data) => fetch(readOnlyAddress+practice+path,{

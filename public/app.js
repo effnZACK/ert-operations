@@ -414,6 +414,30 @@ function dateForm(title,dates,save,label = 'Save Dates') {
   return disclosure
 }
 
+const publicationLabels = {
+  missing:'Missing record',existing:'Existing record',protected:'Training started or completed',
+  duplicate:'Duplicate records',fleet_review:'Review fleet link',source_review:'Review source record'
+}
+
+function publicationReview(data) {
+  const section = node('details')
+  section.append(node('summary','SharePoint Record Check'),
+    node('p',data.year + ' · ' + data.vesselCount + ' vessels · ' + data.historyRows + ' earlier rotations retained'),
+    node('p','This check inventories SharePoint records. It does not publish dates or authorize changes.'))
+  const counts = node('ul')
+  for (const [key,label] of Object.entries(publicationLabels)) {
+    counts.append(node('li',label + ' · ' + data.counts[key]))
+  }
+  if (data.unmatchedYearRows) counts.append(node('li','Unmatched ' + data.year + ' records · ' + data.unmatchedYearRows))
+  if (data.unknownYearRows) counts.append(node('li','Records with unknown year · ' + data.unknownYearRows))
+  if (Object.keys(data.sourceWarnings).length) counts.append(node('li','Source warnings are open in reconciliation.'))
+  const list = node('ul')
+  for (const row of data.rows) list.append(node('li',row.vessel + ' · ' +
+    row.slots.map(slot=>'Crew ' + slot.crew + ': ' + publicationLabels[slot.status]).join(' · ')))
+  section.append(counts,list)
+  return section
+}
+
 async function annualSchedule(selection = {}, target, edit = ownerEdit) {
   const path = '/api/v1/owner/scheduling'
   const data = await get(path + (selection.year ? '?year=' + encodeURIComponent(selection.year) : ''))
@@ -450,6 +474,7 @@ async function annualSchedule(selection = {}, target, edit = ownerEdit) {
     schedule.append(node('dt',name),value)
   }
   panel.append(schedule)
+  if (!target && data.publicationReview) panel.append(publicationReview(data.publicationReview))
   const suggestions = data.cycles.filter(row => row.suggestion)
   if (!target && suggestions.length) {
     const review = node('section')

@@ -48,3 +48,9 @@ for (const row of issue3Rows) {
   known.add(row.id)
 }
 console.log('Issue 3 scheduling and visual requirements verified.')
+
+const publicationRequirement = readFileSync(new URL('../docs/2027-publication-review-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(publicationRequirement).digest('hex'), '359d50671b06464cdadba40629dc4355a345e9d808f9f4336a8379670ab4ef02')
+const publicationRow = JSON.parse(publicationRequirement.toString())
+assert.ok(known.has(publicationRow.extends) && !known.has(publicationRow.id))
+console.log('2027 SharePoint publication review requirement verified.')
