@@ -248,7 +248,8 @@ async function equipmentInventory() {
 }
 
 const scheduleFlags = {unconfirmed:'Dates unconfirmed', outdated:'Outdated rotation', missing_dates:'Dates missing',
-  revision_pending:'Revision awaiting approval'}
+  revision_pending:'Revision awaiting approval', missing_cycle:'No current-year cycle on record',
+  source_review:'Source records need review', future_rotation:'Future training year'}
 const cycleNames = {tentative:'Tentative', confirmed:'Confirmed', revised:'Revised', completed:'Completed'}
 
 function showPanel(id) {
@@ -290,11 +291,26 @@ async function annualSchedule(selection = {}) {
     node('h3',vessel.vessel + ' · Crew ' + cohort + ' · ' + data.year),
     node('p',(cycleNames[cycle?.status] ?? 'Awaiting current rotation dates') +
       (cycle?.startsOn ? ' · ' + cycle.startsOn + ' to ' + cycle.endsOn : '')))
+  if (data.followUps?.length) {
+    const queue = node('details')
+    queue.append(node('summary','Rotation follow-up (' + data.followUps.length + ')'))
+    const list = node('ul')
+    for (const row of data.followUps) {
+      const item = node('li')
+      item.append(button(row.vessel + ' · Crew ' + row.cohort, () =>
+        annualSchedule({year:data.year,vesselId:row.vesselId,cohort:row.cohort})),
+      node('span',' ' + scheduleFlags[row.reason] + (row.requestStatus === 'awaiting_reply' ? ' · Awaiting reply' : '')))
+      list.append(item)
+    }
+    queue.append(list)
+    filters.before(queue)
+  }
   for (const flag of cycle?.flags ?? []) panel.append(node('p',scheduleFlags[flag]))
   const crewA = cohort === 'B' && data.cycles.find(row => row.vesselId === vessel.vesselId && row.cohort === 'A')
   if (crewA) panel.append(node('p','Crew A this year · ' + cycleNames[crewA.status] +
     (crewA.startsOn ? ' · ' + crewA.startsOn + ' to ' + crewA.endsOn : '') +
     (crewA.flags.length ? ' · ' + crewA.flags.map(flag=>scheduleFlags[flag]).join(' · ') : '')))
+  if (!data.writable) return
   const archive = node('a','Download annual PDF')
   archive.href = path + '?year=' + data.year + '&archive=pdf'
   const structured = node('a','Download structured history')
@@ -322,9 +338,18 @@ async function annualSchedule(selection = {}) {
     field('Rotation ends','input','endsOn',{type:'date',required:true,value:cycle?.proposed?.endsOn ?? cycle?.endsOn ?? ''})
   ]
   if (cycle?.request) {
-    panel.append(node('p',cycle.request.contact + ' · ' +
-      (cycle.request.status === 'reply_recorded' ? 'Reply recorded' : 'Awaiting reply')),
-    field('Request text to share','textarea','contactMessage',{readOnly:true,value:cycle.request.text}))
+    const requestStates = {prepared:'Draft ready',awaiting_reply:'Awaiting reply',reply_recorded:'Reply recorded'}
+    const subject = cycle.request.subject ?? 'Crew ' + cohort + ' rotation dates'
+    panel.append(node('p',cycle.request.contact + ' · ' + requestStates[cycle.request.status]),
+      field('Subject','input','subject',{readOnly:true,value:subject}),
+      field('Request text to share','textarea','contactMessage',{readOnly:true,value:cycle.request.text,rows:6}),
+      button('Copy email draft',async () => {
+        await navigator.clipboard.writeText(subject + '\n\n' + cycle.request.text)
+        say('Email draft copied.')
+      }))
+    if (cycle.request.status === 'prepared') {
+      panel.append(button('Record request sent', () => save('log_request_sent')({})))
+    }
   }
   panel.append(
     form('Prepare a request for rotation dates',[
@@ -480,7 +505,7 @@ async function renderJobs() {
     const status = filter === 'all' ||
       (filter === 'historical' && job.historical) ||
       (filter === 'completed' && job.status === 'completed') ||
-      (!job.historical && (filter === 'open' ? job.status !== 'completed' :
+      (!job.historical && !job.upcoming && (filter === 'open' ? job.status !== 'completed' :
         filter === 'assigned' ? ['assigned','in_progress'].includes(job.status) : job.status === filter))
     return status && (job.vessel + ' ' + job.crew).toLowerCase().includes(query)
   })
@@ -505,6 +530,8 @@ async function boot() {
   config = await get('/api/v1/config')
   $('demo').hidden = config.mode !== 'synthetic'
   $('microsoft').hidden = config.mode !== 'sharepoint_readonly'
+  const schedulingLink = new URLSearchParams(location.search).get('view') === 'annual-scheduling'
+  $('microsoft').href = '/auth/microsoft' + (schedulingLink ? '?view=annual-scheduling' : '')
   $('key-label').hidden = config.local
   try { actor = await get('/api/v1/me') } catch (error) {
     if (error.status !== 401) throw error
@@ -517,7 +544,8 @@ async function boot() {
   offlinePack = false
   $('sign-out').hidden = false
   if (actor.role === 'customer') $('job-filter').value = 'completed'
-  $('owner-tools').hidden = config.mode !== 'synthetic' || actor.role !== 'owner'
+  $('owner-tools').hidden = actor.role !== 'owner'
+  $('equipment-tab').hidden = config.mode !== 'synthetic'
   await localData('readwrite', store => {
     const found = store.get(packKey)
     found.onsuccess = () => {
@@ -541,6 +569,7 @@ async function boot() {
   await refresh()
   await sync()
   await renderDrafts()
+  if (schedulingLink && actor.role === 'owner') await annualSchedule()
 }
 
 $('demo').addEventListener('submit', async event => {

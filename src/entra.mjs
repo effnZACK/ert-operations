@@ -1,4 +1,5 @@
 import {createHash, createPublicKey, randomBytes, verify} from 'node:crypto'
+import {entraClientFields} from './entra-client.mjs'
 import {Fault} from './domain.mjs'
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -27,13 +28,15 @@ export function verifyIdToken(raw, keys, {tenant, clientId, nonce}, now = Date.n
 }
 
 export function createEntra(config, request = fetch) {
-  const {tenant, clientId, clientSecret, origin, mapping} = config
-  if (!uuid.test(tenant ?? '') || !uuid.test(clientId ?? '') || !clientSecret ||
+  const {tenant, clientId, clientSecret, credential = clientSecret, origin, mapping} = config
+  if (!uuid.test(tenant ?? '') || !uuid.test(clientId ?? '') || !credential ||
       !origin.startsWith('https://') || !mapping || typeof mapping !== 'object') {
     throw new Error('Entra sign-in configuration is incomplete')
   }
   const platform = 'https://login.microsoftonline.com/' + tenant
   const callback = origin + '/auth/callback'
+  const tokenUrl = platform + '/oauth2/v2.0/token'
+  const clientFields = entraClientFields(clientId,tokenUrl,credential)
   return {
     begin() {
       const transaction = {state: newToken(), nonce: newToken(), verifier: newToken()}
@@ -48,9 +51,9 @@ export function createEntra(config, request = fetch) {
     },
     async finish(code, transaction) {
       if (!code) throw new Fault(401, 'Microsoft sign-in was not completed')
-      const response = await request(platform + '/oauth2/v2.0/token', {
+      const response = await request(tokenUrl, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
-        body: new URLSearchParams({client_id: clientId, client_secret: clientSecret,
+        body: new URLSearchParams({...clientFields(),
           code, code_verifier: transaction.verifier, redirect_uri: callback, grant_type: 'authorization_code'})
       })
       if (!response.ok) throw new Fault(401, 'Microsoft sign-in could not be verified')

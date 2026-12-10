@@ -29,17 +29,60 @@ export function cycleFlags(cycle, today) {
   return flags
 }
 
+export function crewCode(crew) {
+  return /^(?:crew )?([ab])(?: crew)?$/i.exec(String(crew ?? '').trim())?.[1].toUpperCase()
+}
+
+export function rotationFollowUps(vessels, jobs, cycles, today) {
+  const year = Number(today.slice(0, 4))
+  const roster = new Map()
+  for (const job of jobs) {
+    const crew = crewCode(job.crew)
+    if (job.year !== year || !crew) continue
+    const key = job.vesselId + ':' + crew
+    roster.set(key, [...(roster.get(key) ?? []), job])
+  }
+  const reviewed = new Map(cycles.filter(cycle => cycle.year === year)
+    .map(cycle => [cycle.vesselId + ':' + cycle.cohort, cycle]))
+  return vessels.flatMap(vessel => [...cohorts].flatMap(cohort => {
+    const key = vessel.vesselId + ':' + cohort
+    const cycle = reviewed.get(key)
+    const matches = roster.get(key) ?? []
+    if (cycle?.status === 'completed' || (matches.length === 1 && matches[0].status === 'completed')) return []
+    const [job] = matches
+    let reason
+    if (matches.length > 1 || job?.status === 'needs_review') reason = 'source_review'
+    else if (cycle?.proposed) reason = 'revision_pending'
+    else if ((cycle?.endsOn ?? job?.endsOn) && (cycle?.endsOn ?? job?.endsOn) < today) reason = 'outdated'
+    else if (!cycle && !job) reason = 'missing_cycle'
+    else if (!cycle || !activeStatuses.has(cycle.status)) reason = 'unconfirmed'
+    if (!reason) return []
+    return [{vesselId:vessel.vesselId,vessel:vessel.vessel,cohort,reason,
+      requestStatus:cycle?.request?.status ?? null}]
+  })).sort((a,b) => a.vessel.localeCompare(b.vessel,'en-US') || a.cohort.localeCompare(b.cohort,'en-US'))
+}
+
+export function rotationRequest(vessel, year, cohort, contact) {
+  return {
+    subject: vessel + ' | ' + year + ' Crew ' + cohort + ' rotation dates',
+    text: 'Hi ' + contact + ',\n\nCould you send the current ' + year + ' Crew ' + cohort +
+      ' rotation dates for ' + vessel + '? Please include the start and end dates, identify any dates that are still tentative, ' +
+      'and let us know if the rotation changes before training.\n\nThank you,\nEmergency Response Trainers'
+  }
+}
+
 export function yearProjection(jobs, today) {
   const currentYear = Number(today.slice(0, 4))
   return jobs.map(job => {
-    const historical = job.year !== currentYear || job.status === 'completed'
+    const upcoming = job.year > currentYear && job.status !== 'completed'
+    const historical = !upcoming && (job.year !== currentYear || job.status === 'completed')
     const hasWindow = job.year && sameYear(job.startsOn, job.year) && sameYear(job.endsOn, job.year)
     const flags = job.status === 'completed' ? [] : [
-      ...(job.year !== currentYear ? ['outdated'] : []),
+      ...(upcoming ? ['future_rotation'] : job.year !== currentYear ? ['outdated'] : []),
       ...(!hasWindow || (!job.annualCycle && job.sourceConfirmationUnknown) ? ['unconfirmed'] : []),
       ...(hasWindow && job.endsOn < today && job.year === currentYear ? ['outdated'] : [])
     ]
-    return {...job, historical, flags, ...(historical ? {claimable:false} : {})}
+    return {...job, historical, upcoming, flags, ...(historical || upcoming ? {claimable:false} : {})}
   })
 }
 
@@ -87,7 +130,9 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
         )).map(({id,name}) => ({id,name}))}))
       const training = jobs().filter(job => job.year === year && job.status === 'completed')
         .map(({id,vesselId,crew,completedOn}) => ({id,vesselId,crew,completedOn}))
-      return {year, activeYear:Number(today.slice(0,4)), vessels, training, cycles:cycles.map(row => {
+      const activeYear = Number(today.slice(0,4))
+      return {year, activeYear, writable:true, vessels, training,
+        followUps:year === activeYear ? rotationFollowUps(vessels,jobs(),cycles,today) : [], cycles:cycles.map(row => {
         const a = row.cohort === 'B' ? aByVessel.get(row.vesselId) : null
         return {...row, flags:cycleFlags(row,today),
           crewAContext: a ? {status:a.status, startsOn:a.startsOn, endsOn:a.endsOn, completedOn:a.completedOn,
@@ -142,8 +187,12 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
         if (action === 'request_dates') {
           const contactKind = data.contactKind
           if (!['vessel','fleet'].includes(contactKind)) throw new Fault(422, 'Choose vessel or fleet contact')
-          row.request = {contactKind, contact:requiredText(data.contact,'Contact name',100), recordedOn:today,
-            status:'awaiting_reply', text:'Please provide the current ' + year + ' rotation dates for ' + vessel.vessel + ', Crew ' + cohort + '.'}
+          const contact = requiredText(data.contact,'Contact name',100)
+          row.request = {contactKind, contact, recordedOn:today, status:'prepared',
+            ...rotationRequest(vessel.vessel,year,cohort,contact)}
+        } else if (action === 'log_request_sent') {
+          if (row.request?.status !== 'prepared') throw new Fault(422,'Prepare a rotation request before recording delivery')
+          row.request = {...row.request,status:'awaiting_reply',sentOn:today}
         } else if (action === 'record_dates' || action === 'confirm_dates') {
           if (!sameYear(data.startsOn,year) || !sameYear(data.endsOn,year) || data.startsOn > data.endsOn || data.endsOn < today) {
             throw new Fault(422, 'Enter an ordered window in the current schedule year that has not ended')

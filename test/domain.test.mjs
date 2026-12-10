@@ -264,3 +264,96 @@ test('annual rotations preserve approvals, enforce assignment scopes and keep hi
     assert.equal(archive.completions.find(item => item.jobId === 'job-104').completedOn,'2026-01-15')
   } finally {store.close()}
 })
+
+test('rotation follow-up uses current-year records and closes completed cycles', async () => {
+  const {rotationFollowUps,yearProjection,rotationRequest} = await import('../src/annual.mjs')
+  const vessels = [{vesselId:'a',vessel:'Northstar'},{vesselId:'b',vessel:'Harbor Light'},{vesselId:'c',vessel:'Lake Meridian'}]
+  const jobs = [
+    {vesselId:'a',year:2025,crew:'A Crew',status:'assigned',endsOn:'2025-12-20'},
+    {vesselId:'a',year:2026,crew:'Crew B',status:'completed'},
+    {vesselId:'b',year:2026,crew:'A',status:'assigned',endsOn:'2026-12-01'},
+    {vesselId:'b',year:2027,crew:'A',status:'assigned',endsOn:'2027-12-20'},
+    {vesselId:'c',year:2026,crew:'A',status:'available'},
+    {vesselId:'c',year:2026,crew:'A',status:'available'}
+  ]
+  const cycles = [{vesselId:'b',year:2026,cohort:'B',status:'tentative',request:{status:'awaiting_reply'}},
+    {vesselId:'c',year:2026,cohort:'B',status:'confirmed'}]
+  assert.deepEqual(rotationFollowUps(vessels,jobs,cycles,date).map(row=>[row.vesselId,row.cohort,row.reason,row.requestStatus]),
+    [['b','A','outdated',null],['b','B','unconfirmed','awaiting_reply'],['c','A','source_review',null],['a','A','missing_cycle',null]])
+  const projection = yearProjection(jobs,date)
+  assert.equal(projection[0].historical,true)
+  assert.equal(projection[3].upcoming,true)
+  assert.equal(projection[3].historical,false)
+  assert.match(rotationRequest('Northstar',2026,'A','Fleet Scheduler').text,/Hi Fleet Scheduler,[\s\S]*2026 Crew A[\s\S]*still tentative/)
+})
+
+test('archive delivery targets one folder and never overwrites or forwards its token', async () => {
+  const {createArchiveDelivery} = await import('../src/archive-delivery.mjs')
+  const {annualPdf} = await import('../src/archive.mjs')
+  const fixture = {driveId:'fixture_drive',folderId:'fixture_folder',uploadHost:'fixture.sharepoint.com'}
+  const pdf = annualPdf({year:2026,events:[],completions:[]})
+  const calls = []
+  let upload = 'https://fixture.sharepoint.com/upload?opaque=fixture'
+  let conflict = false
+  let expectedName
+  const archive = createArchiveDelivery(fixture,async ()=>'fixture-credential',async (url,options) => {
+    calls.push({url:String(url),method:options.method})
+    assert.equal(options.redirect,'error')
+    if (options.method === 'POST') {
+      assert.match(url,/^https:\/\/graph.microsoft.com\/v1.0\/drives\/fixture_drive\/items\/fixture_folder:\/ert-training-2026-/)
+      assert.equal(options.headers.Authorization,'Bearer fixture-credential')
+      const {item} = JSON.parse(options.body)
+      expectedName = item.name
+      assert.equal(item['@microsoft.graph.conflictBehavior'],'fail')
+      return Response.json({uploadUrl:upload})
+    }
+    assert.equal(options.headers.Authorization,undefined)
+    assert.equal(options.headers['Content-Range'],'bytes 0-' + (pdf.length-1) + '/' + pdf.length)
+    assert.deepEqual(options.body,pdf)
+    return Response.json({id:'fixture_item',name:expectedName,size:pdf.length},{status:conflict ? 409 : 201})
+  })
+  const delivered = await archive(2026,pdf)
+  assert.equal(delivered.itemId,'fixture_item')
+  assert.equal(delivered.name,'ert-training-2026-' + delivered.sha256 + '.pdf')
+  conflict = true
+  await assert.rejects(archive(2026,pdf),{status:409})
+  upload = 'https://another.sharepoint.com/upload'
+  await assert.rejects(archive(2026,pdf),{status:502})
+  assert.equal(calls.filter(call=>call.method==='PUT').length,2)
+})
+
+test('separate Entra certificate credentials sign short-lived assertions without client secrets', async () => {
+  const {execFileSync} = await import('node:child_process')
+  const {readFileSync} = await import('node:fs')
+  const {constants,createHash,X509Certificate,verify} = await import('node:crypto')
+  const {entraClientFields,configuredCredential} = await import('../src/entra-client.mjs')
+  const folder = mkdtempSync(join(tmpdir(),'ert-test-certificate-'))
+  try {
+    const keyPath = join(folder,'fixture.key')
+    const certPath = join(folder,'fixture.pem')
+    execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-noenc','-days','1','-subj','/CN=ERT fixture',
+      '-keyout',keyPath,'-out',certPath],{stdio:'ignore'})
+    const certificate = readFileSync(certPath,'utf8')
+    const privateKey = readFileSync(keyPath,'utf8')
+    const client = 'staging-fixture'
+    const tokenUrl = 'https://login.microsoftonline.com/fixture/oauth2/v2.0/token'
+    const credential = configuredCredential({certificate,privateKey})
+    assert.throws(()=>configuredCredential({certificate,privateKey,secret:'fixture'}),/one credential type/)
+    const getFields = entraClientFields(client,tokenUrl,credential)
+    const assertion = getFields()
+    assert.equal(assertion.client_secret,undefined)
+    const [header,payload,signature] = assertion.client_assertion.split('.')
+    const decoded = value => JSON.parse(Buffer.from(value,'base64url').toString())
+    const cert = new X509Certificate(certificate)
+    assert.equal(decoded(header)['x5t#S256'],createHash('sha256').update(cert.raw).digest('base64url'))
+    assert.equal(decoded(header).alg,'PS256')
+    const claims = decoded(payload)
+    assert.equal(claims.aud,tokenUrl)
+    assert.equal(claims.sub,client)
+    assert.equal(claims.exp-claims.nbf,120)
+    assert.equal(verify('sha256',Buffer.from(header+'.'+payload),{key:cert.publicKey,
+      padding:constants.RSA_PKCS1_PSS_PADDING,saltLength:constants.RSA_PSS_SALTLEN_DIGEST},
+    Buffer.from(signature,'base64url')),true)
+    assert.notEqual(decoded(getFields().client_assertion.split('.')[1]).jti,claims.jti)
+  } finally { rmSync(folder,{recursive:true,force:true}) }
+})

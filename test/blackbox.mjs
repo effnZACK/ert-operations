@@ -45,6 +45,12 @@ try {
   assert.equal((await call(schedule+'?archive=pdf',{cookie})).status,403)
   const annual = (action,data,version) => ({action,data,version,operationId:randomUUID(),
     year:2026,vesselId:'vessel-2',cohort:'B'})
+  const followUps = (await (await call(schedule,{cookie:owner})).json()).followUps
+  assert.ok(followUps.some(row => row.vesselId === 'vessel-2' && row.cohort === 'B' && row.reason === 'unconfirmed'))
+  assert.deepEqual((await (await call(schedule+'?year=2025',{cookie:owner})).json()).followUps,[])
+  assert.equal((await call(schedule+'/archive-delivery',{cookie,data:{year:2026}})).status,403)
+  assert.equal((await call(schedule+'/archive-delivery',{cookie:owner,data:{year:2026}})).status,404)
+  assert.match(await (await call('/?view=annual-scheduling')).text(),/Annual scheduling/)
   const approved = annual('confirm_dates',{startsOn:'2026-12-10',endsOn:'2026-12-22',source:'Fixture fleet'},0)
   assert.equal((await call(schedule,{cookie:owner,data:approved})).status,200)
   const assigned = annual('assign',{instructorId:'demo-instructor'},1)

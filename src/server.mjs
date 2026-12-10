@@ -4,10 +4,11 @@ import {createHash, timingSafeEqual} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {actors, syntheticStore} from './synthetic.mjs'
 import {Fault, publicJob, visible} from './domain.mjs'
+import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
 import {categories, locations} from './equipment.mjs'
 import {annualPdf} from './archive.mjs'
-import {yearProjection} from './annual.mjs'
+import {crewCode,rotationFollowUps,yearProjection} from './annual.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
 const files = new Map(Object.entries({
@@ -86,7 +87,7 @@ function csvCell(value) {
 const safeId = /^[A-Za-z0-9_-]{1,100}$/
 const operation = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, ownerIntegrationDigest, clock = () => new Date(), revision = 'local'}) {
+export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, ownerIntegrationDigest, deliverArchive, clock = () => new Date(), revision = 'local'}) {
   if (!['synthetic', 'sharepoint_readonly', 'locked'].includes(mode) ||
       (mode === 'synthetic' && !local && !(typeof demoKey === 'string' && demoKey.length >= 32)) ||
       (mode === 'sharepoint_readonly' && (!readJobs || !entra || local)) ||
@@ -122,7 +123,8 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (req.method === 'GET' && path === '/auth/microsoft' && entra) {
         const {transaction, url} = entra.begin()
         const token = newToken()
-        bounded(flows, token, transaction, 300000)
+        const returnTo = url.searchParams.get('view') === 'annual-scheduling' ? '/?view=annual-scheduling' : '/'
+        bounded(flows, token, {...transaction,returnTo}, 300000)
         res.writeHead(302, {Location: url, 'Set-Cookie': cookie.set(token, 300)})
         return res.end()
       }
@@ -133,7 +135,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         const actor = await entra.finish(url.searchParams.get('code'), flow)
         const token = newToken()
         bounded(sessions, token, {actor}, 3600000)
-        res.writeHead(303, {Location: '/', 'Set-Cookie': cookie.set(token, 3600)})
+        res.writeHead(303, {Location: flow.returnTo, 'Set-Cookie': cookie.set(token, 3600)})
         return res.end()
       }
       if (req.method === 'POST' && path === '/auth/logout') {
@@ -170,12 +172,36 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (path === '/api/v1/scheduling/notices' && req.method === 'GET') {
         return send(res, 200, db && actor.role === 'instructor' ? db.annual.notices(actor) : [])
       }
+      if (path === '/api/v1/owner/scheduling/archive-delivery') {
+        if (!db || actor.role !== 'owner') throw new Fault(403,'Owner archive access required')
+        if (req.method !== 'POST' || !deliverArchive) throw new Fault(404,'Archive delivery is disabled')
+        const input = await body(req)
+        const year = input.year
+        if (!Number.isInteger(year) || year < 2000 || year > Number(today.slice(0,4))) {
+          throw new Fault(422,'Choose a current or historical training year')
+        }
+        const archive = db.annual.archive(year)
+        if (!archive.events.length && !archive.completions.length) throw new Fault(422,'There is no training history for this year')
+        return send(res,200,await deliverArchive(year,annualPdf(archive)))
+      }
       if (path === '/api/v1/owner/scheduling') {
-        if (!db || actor.role !== 'owner') throw new Fault(403, 'Owner scheduling access required')
+        if (actor.role !== 'owner') throw new Fault(403, 'Owner scheduling access required')
         if (req.method === 'GET') {
           const year = Number(url.searchParams.get('year') ?? today.slice(0,4))
           if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new Fault(422, 'Enter a training year')
           const format = url.searchParams.get('archive')
+          if (!db) {
+            if (format) throw new Fault(403,'Archive export is available in synthetic staging')
+            const {vessels = [],jobs} = await snapshot()
+            const activeYear = Number(today.slice(0,4))
+            const cycles = yearProjection(jobs.filter(job => job.year === year),today).map(job => ({
+              vesselId:job.vesselId,cohort:crewCode(job.crew),
+              status:job.status === 'completed' ? 'completed' : 'tentative', startsOn:job.startsOn,endsOn:job.endsOn,
+              flags:job.status === 'completed' ? [] : [...new Set([...job.flags,'unconfirmed'])]
+            }))
+            return send(res,200,{year,activeYear,writable:false,vessels,cycles,
+              followUps:year === activeYear ? rotationFollowUps(vessels,jobs,[],today) : []})
+          }
           if (format === 'pdf') {
             const file = annualPdf(db.annual.archive(year))
             res.writeHead(200, {'Content-Type':'application/pdf',
@@ -185,6 +211,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
           return send(res,200,format === 'json' ? db.annual.archive(year) : db.annual.view(year,today))
         }
         if (req.method === 'POST') {
+          if (!db) throw new Fault(403,'Scheduling changes are available in synthetic staging')
           const input = await body(req)
           if (!safeId.test(input.vesselId ?? '') || !operation.test(input.operationId ?? '') ||
               !Number.isSafeInteger(input.version) || !input.data ||
@@ -221,7 +248,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return yearProjection(db ? jobs : jobs.map(job => ({...job,sourceConfirmationUnknown:true})),today)
       }
       if (path === '/api/v1/jobs') {
-        return send(res, 200, (await list()).filter(job => visible(actor, job, today)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; if (job.historical !== undefined) Object.assign(view,{historical:job.historical,flags:job.flags}); return view }))
+        return send(res, 200, (await list()).filter(job => visible(actor, job, today)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; if (job.historical !== undefined) Object.assign(view,{historical:job.historical,upcoming:job.upcoming,flags:job.flags}); return view }))
       }
       if (path === '/api/v1/owner/reconciliation') {
         if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
@@ -230,7 +257,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (path === '/api/v1/owner/queue') {
         if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
         const jobs = await list()
-        return send(res, 200, {open: jobs.filter(job => !job.historical).length,
+        return send(res, 200, {open: jobs.filter(job => !job.historical && !job.upcoming).length,
           equipment: jobs.reduce((total, job) => total + (job.equipment?.length ?? 0), 0),
           expenses: jobs.reduce((total, job) => total + (job.expenses?.length ?? 0), 0)})
       }
@@ -268,12 +295,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const mode = env.ERT_MODE || (local ? 'synthetic' : 'locked')
   const origin = new URL(env.ERT_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:' + port).origin
   if (!local && mode !== 'locked' && !origin.startsWith('https://')) throw new Error('Configure the HTTPS ERT origin')
+  const credential = prefix => configuredCredential({secret:env[prefix + '_SECRET'],
+    certificate:env[prefix + '_CERTIFICATE'],privateKey:env[prefix + '_PRIVATE_KEY']})
   const entra = mode === 'sharepoint_readonly' && createEntra({
-    tenant: env.ERT_ENTRA_TENANT, clientId: env.ERT_ENTRA_CLIENT, clientSecret: env.ERT_ENTRA_SECRET,
+    tenant: env.ERT_ENTRA_TENANT, clientId: env.ERT_ENTRA_CLIENT, credential:credential('ERT_ENTRA'),
     mapping: JSON.parse(env.ERT_ENTRA_ACTORS ?? '{}'), origin
   })
   const readJobs = mode === 'sharepoint_readonly' && createSharePointReader(JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),
-    workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, env.ERT_GRAPH_SECRET))
+    workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, credential('ERT_GRAPH')))
   const server = createServer({mode, origin, local, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
     demoKey: env.ERT_DEMO_KEY, entra, readJobs, ownerIntegrationDigest: env.ERT_COMMAND_CENTER_DIGEST, revision: env.RENDER_GIT_COMMIT ?? 'local'})
   process.on('SIGTERM', () => server.close())

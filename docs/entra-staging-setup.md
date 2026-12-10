@@ -1,0 +1,43 @@
+# ERT Microsoft staging setup
+
+Entra admin consent was verified on December 10, 2026 for the staging reader's application scope `Lists.SelectedOperations.Selected`. The default delegated `User.Read` request was removed from that reader before consent. The following steps complete the setup in one session with an administrator who can manage permissions on both approved sites.
+
+## 1. Confirm the four resources and capture their current access
+
+Use an existing administrator tool that is already authorized on the two sites. Microsoft's Selected permissions overview describes a site-scoped grant manager with `Sites.Selected` plus Owner or FullControl. The runtime reader receives only four list-level `read` entries. Stop if the current tool requests broader approval. Confirm the four site/list pairs against the displayed titles and capture their role assignments and inheritance before changing anything. Microsoft documents that assigning application permissions at list level can break inheritance. If an approved list inherits site access, review the inheritance change and the effect on current and future access before applying that grant. Do not alter any existing user or group assignments.
+
+| Site | List | List GUID |
+| --- | --- | --- |
+| Training Tracker | BoatMaster | `882117c3-3ae4-48d3-8afa-3bb0fabdda93` |
+| Training Tracker | Boat Crew Rotation Schedule | `bcc91352-c0c2-4a4d-ba48-c9dd215d7c96` |
+| Training Tracker | Training Completion Tracker | `bfd118a2-28f2-4541-8bee-c91bf949ba7f` |
+| Equipment Management | ERT Fleet Assignments | `8e4e0f68-8bde-4f67-8ca2-e081de76a4ce` |
+
+Training Tracker site ID is `ertrainers.sharepoint.com,4ad30308-2615-4600-9371-6d17fb94928e,5e717524-fdfa-417f-b995-fdf21d19ef03`. Equipment Management site ID is `ertrainers.sharepoint.com,889ef77c-a2dc-45b1-945f-dcae8480c15e,7532b314-f6c4-4a1e-88b7-a41dc8382741`.
+
+Use the administrator tool to inspect each list's application permissions first. Where the entry is missing, create the permission on that list for the reader client ID `8cffb040-8d53-4592-9d01-d90f52030731` with the single role `read`. The Graph request body is:
+
+```json
+{
+  "roles": ["read"],
+  "grantedToV2": {
+    "application": {
+      "id": "8cffb040-8d53-4592-9d01-d90f52030731"
+    }
+  }
+}
+```
+
+The documented creation endpoint is `POST /beta/sites/{siteId}/lists/{listId}/permissions`. Prefer an existing approved admin tool for the one-time grant. Capture each resulting permission ID and verify existing effective access. Use the stable v1.0 items API for runtime reads. Microsoft references [Selected permissions](https://learn.microsoft.com/graph/permissions-selected-overview) and [create list permission](https://learn.microsoft.com/graph/api/list-post-permissions?view=graph-rest-beta).
+
+## 2. Bind staging identities and credentials
+
+Use two different certificate pairs. In Entra, upload only the public certificate to each app registration. A tenant administrator can instead create a short-lived client secret for each registration through the console and place it directly in Render's secret settings. Keep credential values out of chat, Git, downloads and logs.
+
+- The web sign-in app is `ERT Instructor Staging Sign-in` with client ID `018fbcb5-84df-4355-99ad-25572c3a4b27`. Its registered callback is `https://ert-operations-staging.onrender.com/auth/callback`. Bind the verified owner and approved instructor test accounts by their exact tenant object IDs.
+- The separate workload app is `ERT Instructor Staging SharePoint Reader`. It obtains its own token for the four approved list reads. The app has no document archive access.
+- For certificates, set the PEM pairs as `ERT_ENTRA_CERTIFICATE` / `ERT_ENTRA_PRIVATE_KEY` and `ERT_GRAPH_CERTIFICATE` / `ERT_GRAPH_PRIVATE_KEY` through Render's secret settings. An existing valid secret may instead use the corresponding `_SECRET` setting. Configure one method per identity.
+
+## 3. Validate the boundary
+
+Configure the four list bindings and reviewed vessel/fleet/rotation mappings in staging. Verify the reader can retrieve all four lists and cannot read a control list or write records. Verify an owner, an assigned instructor, and an unassigned account. Check at least one wrong vessel or fleet and one historical rotation on mobile. Apply the staging runbook and share evidence without tokens or training records. Leave staging locked until step 1 and step 2 are complete.

@@ -9,7 +9,7 @@ jobs:
   verify:
     name: Verify ERT
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,3 +19,6 @@ jobs:
       - run: npm run check:register
       - run: npm test
       - run: npm run verify
+      - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - run: node test/browser-acceptance.mjs

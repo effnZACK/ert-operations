@@ -1,3 +1,4 @@
+import {entraClientFields} from './entra-client.mjs'
 import {Fault} from './domain.mjs'
 
 const base = 'https://graph.microsoft.com/v1.0/'
@@ -89,7 +90,12 @@ export function reconcileTraining({boats, schedule, tracker, fleetAssignments}, 
     })
   }
   for (const id of Object.keys(grants)) if (!seen.has(id)) issues.staleGrants++
-  return {jobs, issues}
+  const vessels = [...boatsById].map(([vesselId,vessel]) => {
+    const location = Object.hasOwn(crosswalk,vesselId) ? sourceId(crosswalk[vesselId]) : null
+    const fleet = byLocation.get(location)
+    return {vesselId,vessel,fleetId:fleet && !fleet.ambiguous ? fleet.fleet : null}
+  })
+  return {jobs, issues, vessels}
 }
 
 export function createSharePointReader(config, getToken, request = fetch) {
@@ -143,15 +149,17 @@ export function createSharePointReader(config, getToken, request = fetch) {
   }
 }
 
-export function workloadToken(tenant, clientId, secret, request = fetch) {
-  if (!guid.test(tenant ?? '') || !guid.test(clientId ?? '') || !secret) throw new Error('SharePoint workload credentials are incomplete')
+export function workloadToken(tenant, clientId, credential, request = fetch) {
+  if (!guid.test(tenant ?? '') || !guid.test(clientId ?? '') || !credential) throw new Error('SharePoint workload credentials are incomplete')
+  const tokenUrl = 'https://login.microsoftonline.com/' + tenant + '/oauth2/v2.0/token'
+  const clientFields = entraClientFields(clientId,tokenUrl,credential)
   let cached
   return async () => {
     if (cached?.expires > Date.now()) return cached.token
-    const response = await request('https://login.microsoftonline.com/' + tenant + '/oauth2/v2.0/token', {
+    const response = await request(tokenUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
       body: new URLSearchParams({
-        client_id: clientId, client_secret: secret, grant_type: 'client_credentials',
+        ...clientFields(), grant_type: 'client_credentials',
         scope: 'https://graph.microsoft.com/.default'
       })
     })
