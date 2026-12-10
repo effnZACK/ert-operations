@@ -51,8 +51,9 @@ export function seasonSchedule(vessels, jobs, actor, year, today, synthetic) {
         assignedForSuggestion(actor,vessel,year,jobs) &&
         !matches.some(match => match.status === 'completed' || match.status === 'in_progress')
       const availability = !inWindow ? 'unavailable' :
+        job.status === 'in_progress' && job.markedPending ? 'pending' :
         ['in_progress','completed'].includes(job.status) ? job.status : 'available'
-      return [{...vessel,cohort,jobId:allowed ? job.id : null,availability,canSuggest}]
+      return [{...vessel,cohort,jobId:allowed ? job.id : null,availability,canSuggest,canClaim:Boolean(allowed && job.claimable && inWindow)}]
     })
   })
 }

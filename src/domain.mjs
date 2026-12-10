@@ -166,7 +166,9 @@ export function transition(job, actor, action, data, today, findActor) {
     case 'complete':
       requireStatus(job, 'in_progress')
       job.markedPending = false
-      if (!job.attendance.length || data.confirmed !== true) throw new Fault(422, 'Confirm completion after recording attendance')
+      if (data.confirmed !== true || (!job.annualCycle && !job.attendance.length)) {
+        throw new Fault(422, job.annualCycle ? 'Confirm completion' : 'Confirm completion after recording attendance')
+      }
       job.status = 'completed'
       job.completedOn = today
       break

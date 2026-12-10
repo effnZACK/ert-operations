@@ -479,7 +479,7 @@ test('2027 cycles use inclusive dates and instructor suggestions require owner a
     apply('attendance',{className:'CPR',sessionDate:'2027-02-11',attendees:5})
     apply('mark_pending',{})
     assert.equal(store.list().find(job=>job.id === jobId).markedPending,true)
-    assert.equal(board('2027-02-11')[1].availability,'in_progress')
+    assert.equal(board('2027-02-11')[1].availability,'pending')
     apply('complete',{confirmed:true})
     assert.equal(board('2027-02-11')[1].availability,'completed')
     assert.equal(board('2027-02-13')[1].availability,'unavailable')

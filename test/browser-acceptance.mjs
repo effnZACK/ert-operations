@@ -47,7 +47,7 @@ try {
   await owner.getByText('2027-01-10 to 2027-01-12 · Pending').waitFor()
   await owner.getByText('Assign instructor',{exact:true}).click()
   await owner.locator('details').filter({hasText:'Assign instructor'}).getByRole('button',{name:'Save'}).click()
-  await owner.getByText('Schedule saved.').waitFor()
+  await owner.locator('details').filter({hasText:'Assign instructor'}).locator('form').waitFor({state:'hidden'})
 
   const instructor = await browser.newContext({viewport:{width:390,height:844},hasTouch:true})
   const phone = await instructor.newPage()

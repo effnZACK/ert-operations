@@ -136,3 +136,52 @@ try {
   readOnly.close()
   await once(readOnly,'close')
 }
+
+let now = new Date('2026-12-10T18:00:00Z')
+const season = createServer({mode:'synthetic',local:true,origin,planningYear:2027,clock:()=>now})
+season.listen(0,'127.0.0.1')
+await once(season,'listening')
+try {
+  const base = 'http://127.0.0.1:' + season.address().port
+  const call = (path,cookie,data) => fetch(base+path,{method:data === undefined ? 'GET' : 'POST',
+    headers:{Cookie:cookie ?? '',Origin:origin,'Content-Type':'application/json'},
+    body:data === undefined ? undefined : JSON.stringify(data)})
+  const session = async actorId => (await call('/auth/demo',null,{actorId})).headers.get('set-cookie').split(';')[0]
+  const owner = await session('demo-owner')
+  const instructor = await session('demo-instructor')
+  const outside = await session('demo-other')
+  const schedule = '/api/v1/owner/scheduling'
+  const suggestion = '/api/v1/scheduling/crew-b-suggestion'
+  const plan = (cohort,action,version,data = {}) => ({cohort,action,version,data,
+    vesselId:'vessel-1',year:2027,operationId:randomUUID()})
+  const board = async (cohort,cookie = instructor) => (await (await call('/api/v1/scheduling/season',cookie)).json())
+    .find(row=>row.vesselId === 'vessel-1' && row.cohort === cohort)
+  assert.equal((await (await call(schedule,owner)).json()).year,2027)
+  assert.equal((await board('A')).availability,'unavailable')
+  assert.equal(await board('A',outside),undefined)
+  const startsOn = '2027-01-10'
+  const endsOn = '2027-01-12'
+  assert.equal((await call(schedule,owner,plan('A','assign',0,{instructorId:'demo-instructor'}))).status,200)
+  assert.equal((await call(schedule,owner,plan('A','confirm_dates',1,{startsOn,endsOn}))).status,200)
+  assert.equal((await call(suggestion,outside,plan('B','suggest_crew_b',0,{startsOn,endsOn}))).status,404)
+  assert.equal((await call(suggestion,instructor,plan('B','suggest_crew_b',0,{startsOn,endsOn}))).status,200)
+  assert.equal((await call(suggestion,instructor,plan('B','approve_suggestion',1))).status,403)
+  assert.equal((await call(schedule,owner,plan('B','approve_suggestion',1))).status,200)
+  assert.equal((await board('A')).availability,'unavailable')
+  now = new Date('2027-01-10T06:00:00Z') // Midnight Central.
+  const slot = await board('A')
+  assert.equal(slot.availability,'available')
+  const update = (action,version,data={}) => call('/api/v1/commands',instructor,
+    {action,version,data,jobId:slot.jobId,operationId:randomUUID()})
+  assert.equal((await update('start',1)).status,200)
+  assert.equal((await update('mark_pending',2)).status,200)
+  assert.equal((await board('A')).availability,'pending')
+  assert.equal((await update('complete',3,{confirmed:true})).status,200)
+  assert.equal((await board('A')).availability,'completed')
+  now = new Date('2027-01-13T06:00:00Z')
+  assert.equal((await board('A')).availability,'unavailable')
+  console.log('External HTTP verification passed: 2027 date entry, strict permission checks, proposals and training status.')
+} finally {
+  season.close()
+  await once(season,'close')
+}

@@ -2,7 +2,7 @@ import {draftsFor, localData, updateDraft, deleteDraft} from './db.js'
 
 const $ = id => document.getElementById(id)
 const statusNames = {available:'Pending', assigned:'Pending', in_progress:'In progress', completed:'Complete'}
-const availabilityNames = {available:'Available',unavailable:'Unavailable',in_progress:'Training in progress',completed:'Training complete'}
+const availabilityNames = {available:'Available',unavailable:'Unavailable',pending:'Pending',in_progress:'Training in progress',completed:'Training complete'}
 const trainingStatus = job => job.markedPending && job.status === 'in_progress' ? 'Pending' : (statusNames[job.status] ?? job.status)
 const classes = ['First Aid', 'CPR', 'Confined Space', 'Firefighting', 'Basic Rescue', 'Incident Command', 'Drug and Alcohol']
 let config
@@ -474,7 +474,7 @@ async function show(job, slot) {
     }
   }
   if (actor.role === 'instructor') {
-    if (job.status === 'available' && (!slot || slot.availability === 'available')) region.append(button('Claim this job', () => command(job, 'claim'), true))
+    if (job.status === 'available' && (!slot || slot.canClaim)) region.append(button('Claim this job', () => command(job, 'claim'), true))
     if (job.status === 'assigned' && (!slot || slot.availability === 'available')) region.append(button('Start training', () => command(job, 'start'), true))
     if (job.annualCycle && job.status === 'in_progress' && !job.markedPending) {
       region.append(button('Mark pending', () => command(job,'mark_pending')))
@@ -575,7 +575,7 @@ async function renderJobs() {
   if (seasonView) {
     const groups = Map.groupBy(season, slot => slot.vesselId)
     entries = [...groups.values()].flatMap(slots => {
-      const status = ['available','in_progress','completed'].find(value =>
+      const status = ['available','in_progress','pending','completed'].find(value =>
         slots.some(slot => slot.availability === value)) ?? 'unavailable'
       if (filter !== 'season' && filter !== status) return []
       const matching = slots.filter(slot => matches(slot.vessel,'Crew ' + slot.cohort))
