@@ -24,3 +24,30 @@ export async function localData(mode, run, name = storeName) {
 export function draftsFor(actorId) {
   return localData('readonly', store => store.getAll()).then(rows => rows.filter(row => row.actorId === actorId))
 }
+
+export async function updateDraft(key, transform) {
+  let result
+  let problem
+  await localData('readwrite', store => {
+    const request = store.get(key)
+    request.onsuccess = () => {
+      try {
+        result = transform(request.result)
+        if (result) store.put(result)
+      } catch (error) { problem = error }
+    }
+    return request
+  })
+  if (problem) throw problem
+  return result
+}
+
+export async function deleteDraft(key, operationId) {
+  await localData('readwrite', store => {
+    const request = store.get(key)
+    request.onsuccess = () => {
+      if (request.result?.entry.operationId === operationId) store.delete(key)
+    }
+    return request
+  })
+}

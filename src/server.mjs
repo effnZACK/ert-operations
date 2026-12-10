@@ -1,6 +1,6 @@
 import http from 'node:http'
 import {readFile} from 'node:fs/promises'
-import {timingSafeEqual} from 'node:crypto'
+import {createHash, timingSafeEqual} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {actors, syntheticStore} from './synthetic.mjs'
 import {Fault, publicJob, visible} from './domain.mjs'
@@ -84,10 +84,11 @@ function csvCell(value) {
 const safeId = /^[A-Za-z0-9_-]{1,100}$/
 const operation = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, clock = () => new Date(), revision = 'local'}) {
+export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, ownerIntegrationDigest, clock = () => new Date(), revision = 'local'}) {
   if (!['synthetic', 'sharepoint_readonly', 'locked'].includes(mode) ||
       (mode === 'synthetic' && !local && !(typeof demoKey === 'string' && demoKey.length >= 32)) ||
-      (mode === 'sharepoint_readonly' && (!readJobs || !entra || local))) {
+      (mode === 'sharepoint_readonly' && (!readJobs || !entra || local)) ||
+      (ownerIntegrationDigest && !/^[a-f0-9]{64}$/.test(ownerIntegrationDigest))) {
     throw new Error('Unsafe or incomplete ERT runtime configuration')
   }
   const db = mode === 'synthetic' ? syntheticStore(database) : null
@@ -145,6 +146,22 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return res.end(bytes)
       }
       if (!path.startsWith('/api/')) throw new Fault(404, 'Page unavailable')
+      const snapshot = () => db ? {jobs: db.list(), issues: {}} : readJobs(today)
+      if (path === '/api/v1/integrations/command-center/summary') {
+        if (req.method !== 'GET' || !ownerIntegrationDigest || mode === 'locked') throw new Fault(404, 'Operation unavailable')
+        const key = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{32,128})$/)?.[1]
+        if (!key || !sameSecret(createHash('sha256').update(key).digest('hex'), ownerIntegrationDigest)) {
+          throw new Fault(401, 'Integration authentication required')
+        }
+        const {jobs, issues} = await snapshot()
+        return send(res, 200, {
+          schemaVersion: 1, source: mode, available: jobs.filter(job => job.status === 'available').length,
+          assigned: jobs.filter(job => job.status === 'assigned').length,
+          inProgress: jobs.filter(job => job.status === 'in_progress').length,
+          completed: jobs.filter(job => job.status === 'completed').length,
+          dataQuality: issues
+        })
+      }
       const actor = active(sessions, cookie.token)?.actor
       if (!actor) throw new Fault(401, 'Sign in to continue')
       if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name, role: actor.role})
@@ -172,9 +189,13 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return send(res, 200, db.command(actor, data, today))
       }
       if (req.method !== 'GET') throw new Fault(404, 'Operation unavailable')
-      const list = async () => db ? db.list() : await readJobs()
+      const list = async () => (await snapshot()).jobs
       if (path === '/api/v1/jobs') {
         return send(res, 200, (await list()).filter(job => visible(actor, job, today)).map(job => { const view = publicJob(job); if (actor.role === "customer") delete view.instructorId; return view }))
+      }
+      if (path === '/api/v1/owner/reconciliation') {
+        if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
+        return send(res, 200, (await snapshot()).issues)
       }
       if (path === '/api/v1/owner/queue') {
         if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
@@ -189,12 +210,15 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (!job || !visible(actor, job, today)) throw new Fault(404, 'Job unavailable')
       if (actor.role === 'customer') throw new Fault(403, 'Approved summary only')
       if (match[2] === 'details') {
-        return send(res, 200, {...publicJob(job), attendance: job.attendance ?? [],
+        return send(res, 200, {...publicJob(job), attendance: job.attendance ?? [], trainingNotes: job.trainingNotes ?? '',
           equipment: job.equipment ?? [], expenses: job.expenses ?? [], documents: job.documents ?? []})
       }
       if (!db || job.status !== 'completed') throw new Fault(409, 'A completed training log is required')
-      const rows = [['Vessel', 'Crew', 'Class', 'Date', 'Attendance count'], ...job.attendance.map(row =>
-        [job.vessel, job.crew, row.className, row.sessionDate, row.attendees])]
+      const rows = url.searchParams.get('format') !== 'sessions'
+        ? [['Vessel', 'Crew', 'Class', 'Date', 'Attendance count'], ...job.attendance.map(row =>
+          [job.vessel, job.crew, row.className, row.sessionDate, row.attendees])]
+        : [['Vessel', 'Crew', 'Class', 'Date', 'Session', 'Attendance count'], ...job.attendance.map(row =>
+          [job.vessel, job.crew, row.className, row.sessionDate, row.slot ?? 1, row.attendees])]
       res.writeHead(200, {'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': 'attachment; filename="ert-training-log.csv"'})
       return res.end(rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n')
@@ -221,7 +245,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const readJobs = mode === 'sharepoint_readonly' && createSharePointReader(JSON.parse(env.ERT_GRAPH_LISTS ?? '{}'),
     workloadToken(env.ERT_ENTRA_TENANT, env.ERT_GRAPH_CLIENT, env.ERT_GRAPH_SECRET))
   const server = createServer({mode, origin, local, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
-    demoKey: env.ERT_DEMO_KEY, entra, readJobs, revision: env.RENDER_GIT_COMMIT ?? 'local'})
+    demoKey: env.ERT_DEMO_KEY, entra, readJobs, ownerIntegrationDigest: env.ERT_COMMAND_CENTER_DIGEST, revision: env.RENDER_GIT_COMMIT ?? 'local'})
   process.on('SIGTERM', () => server.close())
   server.listen(port, local ? '127.0.0.1' : '0.0.0.0', () => console.log('ERT server listening on port', port))
 }

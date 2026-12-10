@@ -1,0 +1,7 @@
+# Command Center ERT owner summary
+
+Command Center can read ERT counts from `GET /api/v1/integrations/command-center/summary`. This is an API contract for the separate authorized Command Center owner assignment. It does not deploy, alter, or assign users in Command Center.
+
+The endpoint is disabled by default and in locked mode. When explicitly configured, a dedicated disposable or production-approved service credential authorizes only this one read. Store its SHA-256 hex digest in Render as `ERT_COMMAND_CENTER_DIGEST` and its opaque bearer value in the authorized Command Center server's secret store. Do not use the user's browser session, the instructor registration secret, or a Graph token for this endpoint. Use HTTPS. Command Center checks its owner identity and authorization before calling, never forwards the token to a client, and never logs request authorization. Rotate both sides together and remove the Render setting to revoke. No call with this bearer can write records or read ordinary owner or instructor endpoints.
+
+Schema version 1 has fields for source mode, available, assigned, inProgress and completed aggregate counts, and a dataQuality mapping of reconciliation counts. The response excludes job identifiers, instructor names, vessel names, contacts, document links and personal information. Synthetic source data is for verification only. A security review of the Command Center proxy and its existing owner auth is required before enabling the connector with live records.

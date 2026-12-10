@@ -7,7 +7,7 @@ export class Fault extends Error {
 
 export const jobFields = [
   'id', 'vessel', 'fleetId', 'vesselId', 'crew', 'startsOn', 'endsOn',
-  'status', 'instructorId', 'version'
+  'status', 'instructorId', 'version', 'year', 'completedOn'
 ]
 
 export function publicJob(job) {
@@ -30,7 +30,7 @@ export function visible(actor, job, today) {
 
 const statuses = new Set(['available', 'assigned', 'in_progress', 'completed'])
 const actions = {
-  instructor: new Set(['claim', 'start', 'attendance', 'equipment', 'expense', 'document', 'complete']),
+  instructor: new Set(['claim', 'start', 'attendance', 'attendance_batch', 'training_notes', 'equipment', 'expense', 'document', 'complete']),
   owner: new Set(['assign', 'schedule', 'release', 'reopen'])
 }
 
@@ -77,6 +77,24 @@ function trainingClass(value) {
   return value
 }
 
+function attendanceRows(job, data, action, actor) {
+  const inputs = action === 'attendance' ? [data] : data.entries
+  if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 20) throw new Fault(422, 'Submit 1 to 20 attendance sessions')
+  const key = item => JSON.stringify([item.className, item.sessionDate, item.slot ?? 1])
+  const known = new Set(job.attendance.map(key))
+  return inputs.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Fault(422, 'Invalid attendance session')
+    const clean = {className: trainingClass(row.className), sessionDate: calendarDate(row.sessionDate),
+      attendees: integer(row.attendees, 'Attendance count', 0, 500), recordedBy: actor.id}
+    const slot = integer(row.slot ?? 1, 'Session number', 1, 20)
+    if (slot !== 1) clean.slot = slot
+    const identity = key(clean)
+    if (known.has(identity)) throw new Fault(409, 'That class, date and session number are already recorded')
+    known.add(identity)
+    return clean
+  })
+}
+
 export function transition(job, actor, action, data, today, findActor) {
   if (!statuses.has(job.status)) throw new Fault(409, 'Unrecognized job status')
   switch (action) {
@@ -111,18 +129,21 @@ export function transition(job, actor, action, data, today, findActor) {
       job.status = 'in_progress'
       break
     case 'attendance':
+    case 'attendance_batch':
       requireStatus(job, 'in_progress')
-      job.attendance.push({
-        className: trainingClass(data.className),
-        sessionDate: calendarDate(data.sessionDate),
-        attendees: integer(data.attendees, 'Attendance count', 0, 500),
-        recordedBy: actor.id
-      })
+      job.attendance.push(...attendanceRows(job, data, action, actor))
       break
-    case 'equipment':
+    case 'training_notes':
+      requireStatus(job, 'in_progress')
+      job.trainingNotes = text(data.notes, 'Training notes', 1200)
+      break
+    case 'equipment': {
       requireStatus(job, 'assigned', 'in_progress', 'completed')
-      job.equipment.push({description: text(data.description, 'Issue', 700), status: 'owner_review'})
+      const issue = {description: text(data.description, 'Issue', 700), status: 'owner_review'}
+      if (data.barcode) issue.barcode = text(data.barcode, 'Equipment barcode', 50)
+      job.equipment.push(issue)
       break
+    }
     case 'expense':
       requireStatus(job, 'assigned', 'in_progress', 'completed')
       job.expenses.push({

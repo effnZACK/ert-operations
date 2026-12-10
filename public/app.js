@@ -1,4 +1,4 @@
-import {draftsFor, localData} from './db.js'
+import {draftsFor, localData, updateDraft, deleteDraft} from './db.js'
 
 const $ = id => document.getElementById(id)
 const statusNames = {available: 'Available', assigned: 'Assigned', in_progress: 'In progress', completed: 'Completed'}
@@ -84,14 +84,38 @@ async function command(job, action, data = {}) {
   await refresh()
 }
 
+function attendanceForm(job, offline = false) {
+  return form(offline ? 'Record offline attendance' : 'Record attendance', [
+    select('Class', 'className', classes),
+    field('Session date', 'input', 'sessionDate', {type:'date', required:true, value:today()}),
+    field('Session number for this class and date', 'input', 'slot', {type:'number', min:1, max:20, required:true, value:1}),
+    field('Attendance count', 'input', 'attendees', {type:'number', min:0, max:500, required:true})
+  ], data => saveAttendance(job, data))
+}
+
+const sessionIdentity = row => JSON.stringify([row.className, row.sessionDate, row.slot ?? 1])
+
 async function saveAttendance(job, data) {
-  const entry = request(job, 'attendance', {
-    className: data.className, attendees: Number(data.attendees), sessionDate: data.sessionDate
+  const session = {className:data.className, attendees:Number(data.attendees), sessionDate:data.sessionDate, slot:Number(data.slot)}
+  const entry = request(job, 'attendance_batch', {entries:[session]})
+  const key = JSON.stringify([actor.id, job.id])
+  const expires = Date.now() + 72 * 60 * 60 * 1000
+  const prior = await draftsFor(actor.id)
+  if (prior.some(row => row.entry.jobId === job.id && row.key !== key)) {
+    throw new Error('Sync the older saved draft for this job first.')
+  }
+  await updateDraft(key, saved => {
+    if (!saved || saved.expires <= Date.now()) return {key, actorId:actor.id, entry, expires}
+    if (saved.sealed || saved.blocked || saved.entry.version !== job.version) {
+      throw new Error('Sync or resolve the pending submission for this job first.')
+    }
+    const entries = saved.entry.data.entries
+    if (entries.some(row => sessionIdentity(row) === sessionIdentity(session))) {
+      throw new Error('That class, date and session number are already in the saved draft.')
+    }
+    if (entries.length >= 20) throw new Error('Sync these 20 sessions before adding more.')
+    return {...saved, entry:{...saved.entry, data:{entries:[...entries, session]}}}
   })
-  const pending = await draftsFor(actor.id)
-  if (pending.some(row => row.entry.jobId === job.id)) throw new Error('Sync or discard the earlier draft for this job first.')
-  const row = {key: entry.operationId, actorId: actor.id, entry, expires: Date.now() + 72 * 60 * 60 * 1000}
-  await localData('readwrite', store => store.put(row))
   say('Attendance saved on this device.')
   await sync()
   await renderDrafts()
@@ -105,13 +129,17 @@ async function sync() {
     let changed = false
     for (const row of rows) {
       if (row.expires <= Date.now()) {
-        await localData('readwrite', store => store.delete(row.key))
+        await deleteDraft(row.key, row.entry.operationId)
         say('An offline attendance draft expired. Check your training notes before entering it again.')
         continue
       }
+      const operationId = row.entry.operationId
       try {
-        await get('/api/v1/commands', row.entry)
-        await localData('readwrite', store => store.delete(row.key))
+        const current = await updateDraft(row.key, candidate => candidate?.entry.operationId === operationId
+          ? {...candidate, sealed:true} : undefined)
+        if (!current) continue
+        await get('/api/v1/commands', current.entry)
+        await deleteDraft(row.key, operationId)
         changed = true
       } catch (error) {
         if (!error.status) {
@@ -127,8 +155,7 @@ async function sync() {
           break
         }
         say('Draft needs review. ' + error.message)
-        row.blocked = error.message
-        await localData('readwrite', store => store.put(row))
+        await updateDraft(row.key, candidate => candidate?.entry.operationId === operationId ? {...candidate, blocked:error.message, sealed:true} : undefined)
       }
     }
     if (changed) {
@@ -147,11 +174,14 @@ async function renderDrafts() {
   section.id = 'pending-drafts'
   section.append(node('h3', 'On this device'))
   for (const row of rows) {
-    const line = node('p', row.entry.data.className + ' · ' + row.entry.data.sessionDate + ' · ' + row.entry.data.attendees + ' recorded')
-    if (row.blocked) line.append(node('small', ' · ' + row.blocked))
+    const entries = row.entry.data.entries ?? [row.entry.data]
+    const line = node('ul')
+    for (const session of entries) line.append(node('li', session.className + ' · ' + session.sessionDate +
+      ' · Session ' + (session.slot ?? 1) + ' · ' + session.attendees + ' recorded'))
+    if (row.blocked) line.append(node('li', row.blocked))
     const discard = button('Discard this draft', async () => {
       if (!confirm('Discard this unsent draft from this device?')) return
-      await localData('readwrite', store => store.delete(row.key))
+      await deleteDraft(row.key,row.entry.operationId)
       await renderDrafts()
       say('Draft removed from this device.')
     })
@@ -223,12 +253,11 @@ async function show(job) {
   const region = $('detail')
   region.replaceChildren(node('h2', job.vessel), node('p', job.crew + ' · ' + (statusNames[job.status] ?? job.status)))
   region.append(node('p', job.startsOn ? job.startsOn + ' to ' + job.endsOn : 'Annual rotation'))
+  if (job.completedOn) region.append(node('p', 'Completed ' + job.completedOn))
   if (config.mode !== 'synthetic' || actor.role === 'customer') return
   if (offlinePack) {
     if (job.status === 'in_progress' && job.instructorId === actor.id) {
-      region.append(form('Record offline attendance', [select('Class','className',classes),
-        field('Session date','input','sessionDate',{type:'date',required:true,value:today()}),
-        field('Attendance count','input','attendees',{type:'number',min:0,max:500,required:true})], data => saveAttendance(job,data)))
+      region.append(attendanceForm(job, true))
     }
     await renderDrafts()
     return
@@ -257,10 +286,9 @@ async function show(job) {
     if (job.status === 'available') region.append(button('Claim this job', () => command(job, 'claim'), true))
     if (job.status === 'assigned') region.append(button('Start training', () => command(job, 'start'), true))
     if (job.status === 'in_progress') {
-      region.append(form('Record attendance', [select('Class', 'className', classes),
-        field('Session date', 'input', 'sessionDate', {type:'date', required:true, value: today()}),
-        field('Attendance count', 'input', 'attendees', {type:'number', min:0, max:500, required:true})],
-      data => saveAttendance(job, data)))
+      region.append(attendanceForm(job))
+      region.append(form('Save training notes', [field('Notes', 'textarea', 'notes', {required:true,maxLength:1200})],
+        data => command(job,'training_notes',data)))
       region.append(form('Record training document reference', [field('Title', 'input', 'title', {required:true,maxLength:150})],
         data => command(job, 'document', data)))
       region.append(button('Complete training', async () => {
@@ -268,7 +296,8 @@ async function show(job) {
       }, true))
     }
     if (job.status !== 'available') {
-      region.append(form('Report equipment issue', [field('Issue and equipment ID', 'textarea', 'description', {required:true,maxLength:700})],
+      region.append(form('Report equipment issue', [field('Equipment barcode if available','input','barcode',{maxLength:50}),
+        field('Issue', 'textarea', 'description', {required:true,maxLength:700})],
         data => command(job, 'equipment', data)))
       region.append(form('Submit expense for review', [
         field('Date', 'input', 'date', {type:'date', required:true, value:today()}),
@@ -286,9 +315,10 @@ async function show(job) {
     try {
       const detail = await get('/api/v1/jobs/' + job.id + '/details')
       if (opened !== job.id) return
+      if (detail.trainingNotes) region.append(node('h3', 'Training notes'), node('p', detail.trainingNotes))
       if (detail.attendance.length) {
         const rows = node('ul')
-        for (const row of detail.attendance) rows.append(node('li', row.className + ' · ' + row.sessionDate + ' · ' + row.attendees + ' recorded'))
+        for (const row of detail.attendance) rows.append(node('li', row.className + ' · ' + row.sessionDate + ' · Session ' + (row.slot ?? 1) + ' · ' + row.attendees + ' recorded'))
         region.append(node('h3', 'Recorded attendance'), rows)
       }
       for (const group of ['equipment','expenses','documents']) {
@@ -333,16 +363,26 @@ async function refresh() {
   await renderJobs()
 }
 async function renderJobs() {
-  jobs.sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed') || (a.startsOn ?? '').localeCompare(b.startsOn ?? ''))
-  $('jobs').replaceChildren(...jobs.map(job => {
+  const filter = $('job-filter').value
+  const query = $('vessel-search').value.trim().toLowerCase()
+  const filtered = jobs.filter(job => {
+    const status = filter === 'all' || (filter === 'open' ? job.status !== 'completed' :
+      filter === 'assigned' ? ['assigned','in_progress'].includes(job.status) : job.status === filter)
+    return status && (job.vessel + ' ' + job.crew).toLowerCase().includes(query)
+  })
+  filtered.sort((a, b) => filter === 'completed' ?
+    (b.completedOn ?? '').localeCompare(a.completedOn ?? '') :
+    Number(a.status === 'completed') - Number(b.status === 'completed') ||
+      (a.startsOn ?? '').localeCompare(b.startsOn ?? ''))
+  $('jobs').replaceChildren(...filtered.map(job => {
     const entry = button('', () => show(job))
     entry.dataset.id = job.id
     entry.setAttribute('aria-pressed', String(job.id === opened))
     entry.append(node('strong', job.vessel), node('span', job.crew + ' · ' + (statusNames[job.status] ?? job.status)))
     return entry
   }))
-  if (!jobs.length) $('jobs').append(node('p', 'There are no jobs in your current scope.'))
-  const selected = jobs.find(job => job.id === opened)
+  if (!filtered.length) $('jobs').append(node('p', 'No jobs match this view.'))
+  const selected = filtered.find(job => job.id === opened)
   if (selected) await show(selected)
   else $('detail').replaceChildren(node('p', 'Select a job to see its next steps.'))
 }
@@ -362,6 +402,7 @@ async function boot() {
   }
   offlinePack = false
   $('sign-out').hidden = false
+  if (actor.role === 'customer') $('job-filter').value = 'completed'
   $('owner-tools').hidden = config.mode !== 'synthetic' || actor.role !== 'owner'
   await localData('readwrite', store => {
     const found = store.get(packKey)
@@ -411,6 +452,8 @@ $('job-tab').addEventListener('click', () => {
   $('equipment-panel').hidden = true
   $('job-workspace').hidden = false
 })
+$('job-filter').addEventListener('change', () => renderJobs().catch(error => say(error.message)))
+$('vessel-search').addEventListener('input', () => renderJobs().catch(error => say(error.message)))
 $('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))
 addEventListener('online', () => (offlinePack ? boot() : sync().then(renderDrafts)).catch(error => say(error.message)))
 addEventListener('offline', () => say('Offline. Attendance drafts for the open job can be saved on this device.'))

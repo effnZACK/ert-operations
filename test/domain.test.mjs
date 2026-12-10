@@ -6,8 +6,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {actors, syntheticStore} from '../src/synthetic.mjs'
 import {visible, inWindow} from '../src/domain.mjs'
-import {verifyIdToken} from '../src/entra.mjs'
-import {createSharePointReader} from '../src/sharepoint.mjs'
+import {createEntra, verifyIdToken} from '../src/entra.mjs'
+import {createSharePointReader, reconcileTraining} from '../src/sharepoint.mjs'
 
 const date = '2026-12-10'
 const instructor = actors['demo-instructor']
@@ -88,30 +88,112 @@ test('Microsoft token must match signature, issuer, audience, tenant, nonce and 
   assert.throws(() => verifyIdToken(create(claims), [], opts, 100), {status: 401})
 })
 
+const sourceFixture = {
+  boats:[{id:'8',fields:{Title:'Test boat',PilotHouse:'private'}}],
+  schedule:[{id:'24',fields:{BoatLookupLookupId:'8',Crew:'A',Year:2026,StartDate:date,EndDate:date}}],
+  tracker:[{id:'7',fields:{ScheduleID:24,TrainingStatus:'In Progress',CompletedBy:'Not an identity'}}],
+  fleetAssignments:[{id:'2',fields:{VesselLocationID:'81',Fleet:'fleet-fixture',EffectiveFrom:'2026-01-01'}}]
+}
+const mapping = {'8':'81'}
+const grants = {'24':{actorId:'assigned', vesselId:'8', fleetId:'fleet-fixture', through:date}}
+
 test('Graph only reads configured lists, joins IDs and rejects foreign pagination', async () => {
   const cfg = {site:'fixture.sharepoint.com,11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222',
+    equipmentSite:'fixture.sharepoint.com,11111111-1111-1111-1111-111111111111,66666666-6666-6666-6666-666666666666',
     boats:'33333333-3333-3333-3333-333333333333', schedule:'44444444-4444-4444-4444-444444444444',
-    tracker:'55555555-5555-5555-5555-555555555555', fleets:{'8':'fleet-fixture'}}
-  const rows = {
-    [cfg.boats]: [{id:'8',fields:{Title:'Test boat',PilotHouse:'omitted'}}],
-    [cfg.schedule]: [{id:'24',fields:{BoatLookupLookupId:'8',Crew:'A',StartDate:'2026-12-10T00:00:00Z'}}],
-    [cfg.tracker]: [{id:'7',fields:{ScheduleID:24,TrainingStatus:'In Progress'}}]
-  }
+    tracker:'55555555-5555-5555-5555-555555555555', fleetAssignments:'77777777-7777-7777-7777-777777777777',
+    vesselLocations:mapping, rotationAssignments:grants}
+  const rows = Object.fromEntries(Object.entries(sourceFixture).map(([key, value]) => [cfg[key],value]))
+  const calls = []
   const read = createSharePointReader(cfg, async () => 'fixture-token', async (url, params) => {
     assert.equal(url.origin,'https://graph.microsoft.com')
     assert.equal(params.method, undefined)
     assert.equal(params.headers.Authorization,'Bearer fixture-token')
     assert.equal(params.redirect,'error')
     assert.ok(url.searchParams.get('$expand').startsWith('fields($select='))
+    assert.doesNotMatch(url.searchParams.get('$expand'),/PilotHouse|CompletedBy/)
+    calls.push(url.pathname)
     return Response.json({value:rows[url.pathname.split('/').at(-2)]})
   })
-  assert.deepEqual((await read())[0], {id:'24',vessel:'Test boat',vesselId:'8',fleetId:'fleet-fixture',crew:'A',
-    startsOn:date,endsOn:null,status:'in_progress',released:false,claimable:false,instructorId:null,version:null})
+  const result = await read(date)
+  assert.deepEqual(result.jobs[0], {id:'24',vessel:'Test boat',vesselId:'8',fleetId:'fleet-fixture',crew:'A',
+    startsOn:date,endsOn:date,year:2026,completedOn:null,status:'in_progress',
+    released:false,claimable:false,instructorId:'assigned',version:null})
+  assert.equal(calls.length,4)
+  assert.ok(calls.find(path => path.includes(cfg.fleetAssignments)).includes(cfg.equipmentSite))
+  assert.equal(Object.values(result.issues).every(n => n === 0), true)
   const foreign = createSharePointReader(cfg, async () => 'fixture-token', async url => {
     assert.equal(url.origin,'https://graph.microsoft.com')
     return Response.json({value:[], '@odata.nextLink':'https://example.com/metadata'})
   })
-  await assert.rejects(foreign(), {status:502})
+  await assert.rejects(foreign(date), {status:502})
+})
+
+test('missing, ambiguous and expired crosswalk entries fail closed for instructor', () => {
+  const person = {id:'assigned',role:'instructor',scopes:[{vesselId:'8',fleetId:'fleet-fixture'}]}
+  const valid = reconcileTraining(sourceFixture, mapping, grants, date)
+  assert.equal(visible(person, valid.jobs[0], date),true)
+  assert.equal(visible({...person,id:'same-fleet-instructor'},valid.jobs[0],date),false)
+  const duplicate = {...sourceFixture,tracker:[...sourceFixture.tracker,...sourceFixture.tracker]}
+  const noLink = reconcileTraining(sourceFixture,{},grants,date)
+  const dup = reconcileTraining(duplicate,mapping,grants,date)
+  const expired = reconcileTraining(sourceFixture,mapping,grants,'2026-12-11')
+  const conflictingFleet = reconcileTraining({...sourceFixture,fleetAssignments:[
+    ...sourceFixture.fleetAssignments,
+    {id:'3',fields:{VesselLocationID:'81',Fleet:'other-fleet',EffectiveFrom:'2026-01-01'}}
+  ]},mapping,grants,date)
+  assert.equal(noLink.issues.missingFleetLinks,1)
+  assert.equal(dup.issues.duplicateTracker,1)
+  assert.equal(expired.issues.staleGrants,1)
+  assert.equal(conflictingFleet.issues.ambiguousFleetLinks,1)
+  for (const outcome of [noLink,dup,expired,conflictingFleet]) assert.equal(visible(person,outcome.jobs[0],date),false)
+})
+
+test('offline attendance batch is all-or-nothing and checks semantic duplicates', () => {
+  const store = syntheticStore(':memory:')
+  try {
+    store.command(instructor,command('start'),date)
+    const row = {className:'CPR',sessionDate:date,attendees:12,slot:1}
+    const duplicate = command('attendance_batch',{entries:[row,row]},2)
+    assert.throws(()=>store.command(instructor,duplicate,date),{status:409})
+    assert.equal(store.list()[0].attendance.length,0)
+    const batch = command('attendance_batch',{entries:[row,{...row,slot:2}]},2)
+    store.command(instructor,batch,date)
+    assert.equal(store.command(instructor,batch,date).replayed,true)
+    assert.throws(()=>store.command(instructor,command('attendance',row,3),date),{status:409})
+    assert.equal(store.list()[0].attendance.length,2)
+  } finally {store.close()}
+})
+
+test('Entra code exchange binds PKCE, token nonce and immutable object assignment', async () => {
+  const {privateKey,publicKey} = generateKeyPairSync('rsa',{modulusLength:2048})
+  const tenant = '10000000-0000-0000-0000-000000000000'
+  const clientId = '20000000-0000-0000-0000-000000000000'
+  const oid = '30000000-0000-0000-0000-000000000000'
+  const allowed = {id:'assigned',role:'instructor',scopes:[{fleetId:'fleet-fixture',vesselId:'8'}]}
+  const conf = {tenant,clientId,clientSecret:'fixture-only',origin:'https://ert.example.com',mapping:{[oid]:allowed}}
+  const key = {...publicKey.export({format:'jwk'}),kid:'fixture',use:'sig'}
+  let transaction
+  const entra = createEntra(conf, async (url, options) => {
+    if (url.endsWith('/keys')) return Response.json({keys:[key]})
+    assert.equal(options.body.get('redirect_uri'),'https://ert.example.com/auth/callback')
+    assert.equal(options.body.get('code_verifier'),transaction.verifier)
+    const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const actualOid = options.body.get('code') === 'unknown-actor' ? '40000000-0000-0000-0000-000000000000' : oid
+    const now = Math.floor(Date.now()/1000)
+    const raw = encode({alg:'RS256',kid:'fixture'}) + '.' + encode({
+      iss:'https://login.microsoftonline.com/'+tenant+'/v2.0',aud:clientId,tid:tenant,
+      oid:actualOid,sub:'test-subject',nonce:transaction.nonce,nbf:now-10,exp:now+90
+    })
+    return Response.json({id_token:raw+'.'+sign('RSA-SHA256',Buffer.from(raw),privateKey).toString('base64url')})
+  })
+  const start = entra.begin()
+  transaction = start.transaction
+  const link = new URL(start.url)
+  assert.equal(link.searchParams.get('code_challenge_method'),'S256')
+  assert.equal(link.searchParams.get('state'),transaction.state)
+  assert.deepEqual(await entra.finish('test-code',transaction),allowed)
+  await assert.rejects(entra.finish('unknown-actor',transaction),{status:403})
 })
 
 test('owner equipment preserves leading zeros and changes location and history exactly once', () => {

@@ -29,3 +29,5 @@ small,#identity{color:#456267}#notice:not(:empty){background:#fff4dd;padding:.65
 a{color:var(--green)}details{margin-top:.7rem;border-top:1px solid var(--line);padding-top:.55rem}
 summary{cursor:pointer;font-weight:650;min-height:44px;display:list-item;align-content:center}
 @media(max-width:700px){.workspace{grid-template-columns:1fr}}
+
+#job-filter,#vessel-search{width:100%;margin:.2rem 0 .7rem;padding:.4rem .65rem}
