@@ -9,7 +9,7 @@ import {createEntra, newToken} from './entra.mjs'
 import {categories, locations} from './equipment.mjs'
 import {createArchiveDelivery} from './archive-delivery.mjs'
 import {annualPdf} from './archive.mjs'
-import {crewCode,rotationFollowUps,yearProjection} from './annual.mjs'
+import {crewCode,rotationFollowUps,seasonSchedule,yearProjection} from './annual.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
 const files = new Map(Object.entries({
@@ -88,7 +88,7 @@ function csvCell(value) {
 const safeId = /^[A-Za-z0-9_-]{1,100}$/
 const operation = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, ownerIntegrationDigest, deliverArchive, clock = () => new Date(), revision = 'local'}) {
+export function createServer({mode, origin, demoKey, local = false, database = ':memory:', readJobs, entra, ownerIntegrationDigest, deliverArchive, clock = () => new Date(), planningYear, revision = 'local'}) {
   if (!['synthetic', 'sharepoint_readonly', 'locked'].includes(mode) ||
       (mode === 'synthetic' && !local && !(typeof demoKey === 'string' && demoKey.length >= 32)) ||
       (mode === 'sharepoint_readonly' && (!readJobs || !entra || local)) ||
@@ -107,10 +107,11 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (url.origin !== origin) throw new Fault(400, 'Invalid request origin')
       const path = url.pathname
       const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Chicago'}).format(clock())
+      const scheduleYear = planningYear ?? Number(today.slice(0,4))
       if (req.method === 'POST' && req.headers.origin !== origin) throw new Fault(403, 'Cross-origin request denied')
       if (req.method === 'GET' && path === '/healthz') return send(res, 200, {status: 'ok', mode, revision})
       if (req.method === 'GET' && path === '/api/v1/config') {
-        return send(res,200,{mode,local,archiveDelivery:Boolean(db && deliverArchive)})
+        return send(res,200,{mode,local,archiveDelivery:Boolean(db && deliverArchive),planningYear:scheduleYear})
       }
       if (req.method === 'POST' && path === '/auth/demo' && db) {
         const data = await body(req)
@@ -153,7 +154,13 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         return res.end(bytes)
       }
       if (!path.startsWith('/api/')) throw new Fault(404, 'Page unavailable')
-      const snapshot = () => db ? {jobs: db.list(), issues: {}} : readJobs(today)
+      const snapshot = () => {
+        if (!db) return readJobs(today)
+        const jobs = db.list()
+        const vessels = [...new Map(jobs.map(({vesselId,vessel,fleetId}) =>
+          [vesselId,{vesselId,vessel,fleetId}])).values()]
+        return {jobs,vessels,issues:{}}
+      }
       if (path === '/api/v1/integrations/command-center/summary') {
         if (req.method !== 'GET' || !ownerIntegrationDigest || mode === 'locked') throw new Fault(404, 'Operation unavailable')
         const key = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{32,128})$/)?.[1]
@@ -172,6 +179,27 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       const actor = active(sessions, cookie.token)?.actor
       if (!actor) throw new Fault(401, 'Sign in to continue')
       if (req.method === 'GET' && path === '/api/v1/me') return send(res, 200, {id: actor.id, name: actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'), role: actor.role})
+      const scheduleCommand = async () => {
+        const input = await body(req)
+        if (!safeId.test(input.vesselId ?? '') || !operation.test(input.operationId ?? '') ||
+            !Number.isSafeInteger(input.version) || !input.data ||
+            typeof input.data !== 'object' || Array.isArray(input.data)) throw new Fault(422,'Scheduling fields are incomplete')
+        return input
+      }
+      if (path === '/api/v1/scheduling/season' && req.method === 'GET') {
+        const {jobs,vessels = []} = await snapshot()
+        return send(res,200,seasonSchedule(vessels,jobs,actor,scheduleYear,today,Boolean(db)))
+      }
+      if (path === '/api/v1/scheduling/crew-b-suggestion') {
+        if (!db || actor.role !== 'instructor') throw new Fault(403,'Instructor staging access required')
+        if (req.method === 'GET') return send(res,200,db.annual.suggestion(
+          actor,url.searchParams.get('vesselId'),scheduleYear))
+        if (req.method === 'POST') {
+          const input = await scheduleCommand()
+          if (input.action !== 'suggest_crew_b') throw new Fault(403,'Only Crew B suggestions are accepted')
+          return send(res,200,db.annual.command(actor,input,today,scheduleYear))
+        }
+      }
       if (path === '/api/v1/scheduling/notices' && req.method === 'GET') {
         return send(res, 200, db && actor.role === 'instructor' ? db.annual.notices(actor) : [])
       }
@@ -190,20 +218,20 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (path === '/api/v1/owner/scheduling') {
         if (actor.role !== 'owner') throw new Fault(403, 'Owner scheduling access required')
         if (req.method === 'GET') {
-          const year = Number(url.searchParams.get('year') ?? today.slice(0,4))
+          const year = Number(url.searchParams.get('year') ?? scheduleYear)
           if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new Fault(422, 'Enter a training year')
           const format = url.searchParams.get('archive')
           if (!db) {
             if (format) throw new Fault(403,'Archive export is available in synthetic staging')
             const {vessels = [],jobs} = await snapshot()
-            const activeYear = Number(today.slice(0,4))
+            const activeYear = scheduleYear
             const cycles = yearProjection(jobs.filter(job => job.year === year),today).map(job => ({
               vesselId:job.vesselId,cohort:crewCode(job.crew),
               status:job.status === 'completed' ? 'completed' : 'tentative', startsOn:job.startsOn,endsOn:job.endsOn,
               flags:job.status === 'completed' ? [] : [...new Set([...job.flags,'unconfirmed'])]
             }))
             return send(res,200,{year,activeYear,writable:false,vessels,cycles,
-              followUps:year === activeYear ? rotationFollowUps(vessels,jobs,[],today) : []})
+              followUps:year === activeYear ? rotationFollowUps(vessels,jobs,[],today,year) : []})
           }
           if (format === 'pdf') {
             const file = annualPdf(db.annual.archive(year))
@@ -211,15 +239,11 @@ export function createServer({mode, origin, demoKey, local = false, database = '
               'Content-Disposition':'attachment; filename="ert-training-' + year + '-staging.pdf"'})
             return res.end(file)
           }
-          return send(res,200,format === 'json' ? db.annual.archive(year) : db.annual.view(year,today))
+          return send(res,200,format === 'json' ? db.annual.archive(year) : db.annual.view(year,today,scheduleYear))
         }
         if (req.method === 'POST') {
           if (!db) throw new Fault(403,'Scheduling changes are available in synthetic staging')
-          const input = await body(req)
-          if (!safeId.test(input.vesselId ?? '') || !operation.test(input.operationId ?? '') ||
-              !Number.isSafeInteger(input.version) || !input.data ||
-              typeof input.data !== 'object' || Array.isArray(input.data)) throw new Fault(422,'Scheduling fields are incomplete')
-          return send(res,200,db.annual.command(actor,input,today))
+          return send(res,200,db.annual.command(actor,await scheduleCommand(),today,scheduleYear))
         }
       }
       if (path === '/api/v1/owner/equipment') {
@@ -243,7 +267,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
             !data.data || typeof data.data !== 'object' || Array.isArray(data.data)) {
           throw new Fault(422, 'Command fields are incomplete')
         }
-        return send(res, 200, db.command(actor, data, today))
+        return send(res, 200, db.command(actor, data, today, scheduleYear))
       }
       if (req.method !== 'GET') throw new Fault(404, 'Operation unavailable')
       const list = async () => {
@@ -316,7 +340,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       uploadHost:env.ERT_ARCHIVE_HOST},workloadToken(env.ERT_ENTRA_TENANT,env.ERT_ARCHIVE_CLIENT,credential('ERT_ARCHIVE')))
   }
   const server = createServer({mode, origin, local, deliverArchive, database: env.ERT_SYNTHETIC_DATABASE ?? ':memory:',
-    demoKey: env.ERT_DEMO_KEY, entra, readJobs, ownerIntegrationDigest: env.ERT_COMMAND_CENTER_DIGEST, revision: env.RENDER_GIT_COMMIT ?? 'local'})
+    planningYear: 2027, demoKey: env.ERT_DEMO_KEY, entra, readJobs, ownerIntegrationDigest: env.ERT_COMMAND_CENTER_DIGEST, revision: env.RENDER_GIT_COMMIT ?? 'local'})
   process.on('SIGTERM', () => server.close())
   server.listen(port, local ? '127.0.0.1' : '0.0.0.0', () => console.log('ERT server listening on port', port))
 }

@@ -431,3 +431,61 @@ test('configured SharePoint control must deny the same token before any approved
   assert.deepEqual(calls,[cfg.deniedList])
   assert.throws(()=>createSharePointReader({...cfg,deniedList:cfg.boats},async ()=>'fixture-token'),/outside the approved SharePoint bindings/)
 })
+
+test('2027 cycles use inclusive dates and instructor suggestions require owner approval', async () => {
+  const {seasonSchedule} = await import('../src/annual.mjs')
+  const store = syntheticStore(':memory:')
+  try {
+    const owner = actors['demo-owner']
+    const instructor = actors['demo-instructor']
+    const prep = '2026-12-10'
+    const vessel = {vesselId:'vessel-1',vessel:'Northstar',fleetId:'demo-north'}
+    const board = date => seasonSchedule([vessel],store.list(),instructor,2027,date,true)
+    const cycle = (actor,cohort,action,version,data = {}) => store.annual.command(actor,{
+      vesselId:vessel.vesselId,year:2027,cohort,action,version,data,operationId:randomUUID()
+    },prep,2027)
+    const crewA = {startsOn:'2027-01-10',endsOn:'2027-01-12'}
+    const crewB = {startsOn:'2027-02-10',endsOn:'2027-02-12'}
+    assert.deepEqual(board(prep).map(row=>row.availability),['unavailable','unavailable'])
+    assert.throws(()=>cycle(instructor,'B','suggest_crew_b',0,crewB),{status:404})
+    assert.throws(()=>cycle(owner,'A','confirm_dates',0,{...crewA,startsOn:'2026-12-10'}),{status:422})
+    cycle(owner,'A','assign',0,{instructorId:instructor.id})
+    cycle(owner,'A','confirm_dates',1,crewA)
+    assert.equal(board('2027-01-09')[0].availability,'unavailable')
+    assert.equal(board('2027-01-10')[0].availability,'available')
+    assert.equal(board('2027-01-12')[0].availability,'available')
+    assert.equal(board('2027-01-13')[0].availability,'unavailable')
+    assert.equal(board(prep)[1].canSuggest,true)
+    assert.throws(()=>cycle(actors['demo-other'],'B','suggest_crew_b',0,crewB),{status:404})
+    assert.throws(()=>cycle(instructor,'A','suggest_crew_b',2,crewB),{status:403})
+    cycle(instructor,'B','suggest_crew_b',0,crewB)
+    assert.equal(board('2027-02-11')[1].availability,'unavailable')
+    assert.equal(store.annual.suggestion(instructor,vessel.vesselId,2027).suggestion.startsOn,crewB.startsOn)
+    assert.throws(()=>cycle(instructor,'B','approve_suggestion',1),{status:403})
+    assert.throws(()=>cycle(owner,'B','approve_suggestion',0),{status:409})
+    cycle(owner,'B','approve_suggestion',1)
+    cycle(owner,'B','assign',2,{instructorId:instructor.id})
+    assert.equal(board('2027-02-11')[1].availability,'available')
+    const revised = {startsOn:'2027-02-15',endsOn:'2027-02-20'}
+    cycle(instructor,'B','suggest_crew_b',3,revised)
+    assert.equal(board('2027-02-11')[1].availability,'available')
+    assert.equal(board('2027-02-18')[1].availability,'unavailable')
+    cycle(owner,'B','decline_suggestion',4)
+    assert.equal(store.annual.suggestion(instructor,vessel.vesselId,2027).suggestion,null)
+    const jobId = board('2027-02-11')[1].jobId
+    const apply = (action,data) => store.command(instructor,command(action,data,
+      store.list().find(job=>job.id === jobId).version,jobId),'2027-02-11',2027)
+    apply('start',{})
+    apply('attendance',{className:'CPR',sessionDate:'2027-02-11',attendees:5})
+    apply('mark_pending',{})
+    assert.equal(store.list().find(job=>job.id === jobId).markedPending,true)
+    assert.equal(board('2027-02-11')[1].availability,'in_progress')
+    apply('complete',{confirmed:true})
+    assert.equal(board('2027-02-11')[1].availability,'completed')
+    assert.equal(board('2027-02-13')[1].availability,'unavailable')
+    assert.equal(board('2027-02-11')[1].canSuggest,false)
+    assert.throws(()=>apply('mark_pending',{}),{status:409})
+    assert.equal(store.annual.archive(2027).completions[0].attendance[0].attendees,5)
+    assert.equal(store.annual.archive(2026).completions.length,1)
+  } finally { store.close() }
+})

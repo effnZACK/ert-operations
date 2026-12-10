@@ -1,4 +1,4 @@
-import {Fault} from './domain.mjs'
+import {Fault,visible} from './domain.mjs'
 
 const cohorts = new Set(['A', 'B'])
 const activeStatuses = new Set(['confirmed', 'revised'])
@@ -33,8 +33,38 @@ export function crewCode(crew) {
   return /^(?:crew )?([ab])(?: crew)?$/i.exec(String(crew ?? '').trim())?.[1].toUpperCase()
 }
 
-export function rotationFollowUps(vessels, jobs, cycles, today) {
-  const year = Number(today.slice(0, 4))
+export function seasonSchedule(vessels, jobs, actor, year, today, synthetic) {
+  const owner = actor.role === 'owner'
+  const instructor = actor.role === 'instructor'
+  const rows = jobs.filter(job => job.year === year && crewCode(job.crew))
+  return vessels.flatMap(vessel => {
+    if (!owner && (!instructor || !actor.scopes.some(scope =>
+      scope.vesselId === vessel.vesselId && scope.fleetId === vessel.fleetId))) return []
+    return [...cohorts].flatMap(cohort => {
+      const matches = rows.filter(job => job.vesselId === vessel.vesselId && crewCode(job.crew) === cohort)
+      const job = matches.length === 1 ? matches[0] : null
+      const allowed = job && (owner || visible(actor,job,today))
+      if (!owner && !synthetic && !allowed) return []
+      const inWindow = allowed && sameYear(job.startsOn,year) && sameYear(job.endsOn,year) &&
+        job.startsOn <= today && today <= job.endsOn && job.status !== 'needs_review'
+      const canSuggest = synthetic && instructor && cohort === 'B' &&
+        assignedForSuggestion(actor,vessel,year,jobs) &&
+        !matches.some(match => match.status === 'completed' || match.status === 'in_progress')
+      const availability = !inWindow ? 'unavailable' :
+        ['in_progress','completed'].includes(job.status) ? job.status : 'available'
+      return [{...vessel,cohort,jobId:allowed ? job.id : null,availability,canSuggest}]
+    })
+  })
+}
+
+function assignedForSuggestion(actor, vessel, year, jobs) {
+  return actor.role === 'instructor' && actor.scopes.some(scope =>
+    scope.vesselId === vessel.vesselId && scope.fleetId === vessel.fleetId) &&
+    jobs.some(job => job.year === year && job.vesselId === vessel.vesselId && job.fleetId === vessel.fleetId &&
+      crewCode(job.crew) && job.annualCycle && job.instructorId === actor.id)
+}
+
+export function rotationFollowUps(vessels, jobs, cycles, today, year = Number(today.slice(0,4))) {
   const roster = new Map()
   for (const job of jobs) {
     const crew = crewCode(job.crew)
@@ -52,7 +82,7 @@ export function rotationFollowUps(vessels, jobs, cycles, today) {
     const [job] = matches
     let reason
     if (matches.length > 1 || job?.status === 'needs_review') reason = 'source_review'
-    else if (cycle?.proposed) reason = 'revision_pending'
+    else if (cycle?.proposed || cycle?.suggestion) reason = 'revision_pending'
     else if ((cycle?.endsOn ?? job?.endsOn) && (cycle?.endsOn ?? job?.endsOn) < today) reason = 'outdated'
     else if (!cycle && !job) reason = 'missing_cycle'
     else if (!cycle || !activeStatuses.has(cycle.status)) reason = 'unconfirmed'
@@ -121,7 +151,7 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
   }])).values()]
 
   return {
-    view(year, today) {
+    view(year, today, planningYear = Number(today.slice(0,4))) {
       const cycles = list(year)
       const aByVessel = new Map(cycles.filter(row => row.cohort === 'A').map(row => [row.vesselId, row]))
       const vessels = vesselRows().map(vessel => ({...vessel, instructors:findActor().filter(actor =>
@@ -130,9 +160,9 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
         )).map(({id,name}) => ({id,name}))}))
       const training = jobs().filter(job => job.year === year && job.status === 'completed')
         .map(({id,vesselId,crew,completedOn}) => ({id,vesselId,crew,completedOn}))
-      const activeYear = Number(today.slice(0,4))
+      const activeYear = planningYear
       return {year, activeYear, writable:true, vessels, training,
-        followUps:year === activeYear ? rotationFollowUps(vessels,jobs(),cycles,today) : [], cycles:cycles.map(row => {
+        followUps:year === activeYear ? rotationFollowUps(vessels,jobs(),cycles,today,year) : [], cycles:cycles.map(row => {
         const a = row.cohort === 'B' ? aByVessel.get(row.vesselId) : null
         return {...row, flags:cycleFlags(row,today),
           crewAContext: a ? {status:a.status, startsOn:a.startsOn, endsOn:a.endsOn, completedOn:a.completedOn,
@@ -158,20 +188,33 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
       }
       db.prepare('INSERT OR IGNORE INTO completion_history VALUES (?, ?, ?, ?)').run(job.id,job.version,year,JSON.stringify(stamp))
     },
-    command(actor, input, today) {
-      if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
+    suggestion(actor, vesselId, year) {
+      const vessel = vesselRows().find(row => row.vesselId === vesselId)
+      const row = parse(findCycle.get(vesselId,year,'B'))
+      if (!vessel || !assignedForSuggestion(actor,vessel,year,jobs())) {
+        throw new Fault(404,'Crew B suggestion unavailable')
+      }
+      const suggestion = row?.suggestion
+      return {version:row?.version ?? 0, suggestion:suggestion?.instructorId === actor.id ? suggestion : null}
+    },
+    command(actor, input, today, planningYear = Number(today.slice(0,4))) {
       const {vesselId, year, cohort, action, version, operationId, data} = input
+      const proposing = action === 'suggest_crew_b' && actor.role === 'instructor' && cohort === 'B'
+      if (!proposing && actor.role !== 'owner') throw new Fault(403, 'Owner access required')
+      if (action === 'suggest_crew_b' && !proposing) throw new Fault(403,'Instructor access required')
       if (!Number.isInteger(year) || !cohorts.has(cohort)) throw new Fault(422, 'Choose a valid training year and cycle')
       const fingerprint = hash({vesselId,year,cohort,action,version,data})
       return transact(() => {
+        const vessel = vesselRows().find(row => row.vesselId === vesselId)
+        if (!vessel || (proposing && !assignedForSuggestion(actor,vessel,year,jobs()))) {
+          throw new Fault(404,'Vessel unavailable')
+        }
         const receipt = findReceipt.get(actor.id,operationId)
         if (receipt) {
           if (receipt.fingerprint !== fingerprint) throw new Fault(409, 'Operation ID already used')
           return {...parse(receipt),replayed:true}
         }
-        if (year !== Number(today.slice(0,4))) throw new Fault(409, 'Only the current training year can be scheduled')
-        const vessel = vesselRows().find(row => row.vesselId === vesselId)
-        if (!vessel) throw new Fault(404, 'Vessel unavailable')
+        if (year !== planningYear) throw new Fault(409, 'Only the planning year can be scheduled')
         const prior = parse(findCycle.get(vesselId,year,cohort))
         if ((prior?.version ?? 0) !== version) throw new Fault(409, 'Schedule changed. Review the latest revision.')
         if (prior?.status === 'completed') throw new Fault(409, 'Completed cycle is historical')
@@ -184,7 +227,28 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
             scope.fleetId === vessel.fleetId && scope.vesselId === vesselId)) row.instructorId = assigned.id
         }
         const before = {...row}
-        if (action === 'request_dates') {
+        const matchingJobs = () => jobs().filter(job => job.year === year && job.vesselId === vesselId &&
+          crewCode(job.crew) === cohort)
+        const validateDates = dates => {
+          if (!sameYear(dates.startsOn,year) || !sameYear(dates.endsOn,year) ||
+              dates.startsOn > dates.endsOn || dates.endsOn < today) {
+            throw new Fault(422, 'Enter an ordered window in the planning year that has not ended')
+          }
+        }
+        if (proposing) {
+          validateDates(data)
+          if (matchingJobs().some(job => ['completed','in_progress'].includes(job.status))) {
+            throw new Fault(409,'Crew B training has already started')
+          }
+          if (row.suggestion && row.suggestion.instructorId !== actor.id) {
+            throw new Fault(409,'Another suggestion is awaiting owner review')
+          }
+          row.suggestion = {startsOn:data.startsOn,endsOn:data.endsOn,instructorId:actor.id,
+            instructor:actor.name ?? 'Instructor',submittedOn:today}
+        } else if (action === 'decline_suggestion') {
+          if (!row.suggestion) throw new Fault(409,'There is no suggestion awaiting review')
+          row.suggestion = null
+        } else if (action === 'request_dates') {
           const contactKind = data.contactKind
           if (!['vessel','fleet'].includes(contactKind)) throw new Fault(422, 'Choose vessel or fleet contact')
           const contact = requiredText(data.contact,'Contact name',100)
@@ -193,15 +257,22 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
         } else if (action === 'log_request_sent') {
           if (row.request?.status !== 'prepared') throw new Fault(422,'Prepare a rotation request before recording delivery')
           row.request = {...row.request,status:'awaiting_reply',sentOn:today}
-        } else if (action === 'record_dates' || action === 'confirm_dates') {
-          if (!sameYear(data.startsOn,year) || !sameYear(data.endsOn,year) || data.startsOn > data.endsOn || data.endsOn < today) {
-            throw new Fault(422, 'Enter an ordered window in the current schedule year that has not ended')
+        } else if (['record_dates','confirm_dates','approve_suggestion'].includes(action)) {
+          const approving = action === 'approve_suggestion'
+          if (approving && !row.suggestion) throw new Fault(409,'There is no suggestion awaiting review')
+          if (approving && matchingJobs().some(job => ['completed','in_progress'].includes(job.status))) {
+            throw new Fault(409,'Crew B training has already started')
           }
-          if (action === 'confirm_dates') {
-            row.startsOn = data.startsOn
-            row.endsOn = data.endsOn
+          const dates = approving ? row.suggestion : data
+          validateDates(dates)
+          if (action !== 'record_dates') {
+            row.startsOn = dates.startsOn
+            row.endsOn = dates.endsOn
             row.proposed = null
-            row.confirmation = {source:requiredText(data.source,'Confirmation source',120), confirmedOn:today}
+            row.suggestion = null
+            const source = approving ? 'Instructor suggestion approved by owner' :
+              requiredText(data.source || 'Owner', 'Confirmation source',120)
+            row.confirmation = {source, confirmedOn:today}
             row.status = activeStatuses.has(before.status) || before.priorApproval ? 'revised' : 'confirmed'
             row.priorApproval = true
             if (row.request) row.request = {...row.request,status:'reply_recorded'}
@@ -233,9 +304,9 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
           row.completedOn = job.completedOn
           row.completion = {jobId:job.jobId, version:job.version}
         } else throw new Fault(422,'Unknown scheduling action')
-        if ((action === 'confirm_dates' || action === 'assign') && activeStatuses.has(row.status)) {
+        if (['confirm_dates','approve_suggestion','assign'].includes(action) && activeStatuses.has(row.status)) {
           const crew = cohort + ' Crew'
-          const matching = jobs().filter(job => job.year === year && job.vesselId === vesselId && job.crew === crew)
+          const matching = matchingJobs()
           if (matching.length > 1) throw new Fault(409,'Multiple jobs match this annual cycle')
           const existingJob = matching[0]
           if (existingJob?.status === 'completed') throw new Fault(409,'Completed training has a protected history')
@@ -253,11 +324,11 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
           .run(vesselId,year,cohort,JSON.stringify(row))
         db.prepare('INSERT INTO annual_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(vesselId,year,cohort,row.version,actor.id,action,today,JSON.stringify(row))
-        const changed = action === 'confirm_dates' && (!activeStatuses.has(before.status) ||
+        const changed = ['confirm_dates','approve_suggestion'].includes(action) && (!activeStatuses.has(before.status) ||
           before.startsOn !== row.startsOn || before.endsOn !== row.endsOn)
         const reassigned = action === 'assign' && activeStatuses.has(row.status) && before.instructorId !== row.instructorId
-        if (changed || reassigned) {
-          for (const recipient of new Set([before.instructorId,row.instructorId].filter(Boolean))) {
+        if (changed || reassigned || action === 'approve_suggestion') {
+          for (const recipient of new Set([before.instructorId,row.instructorId,before.suggestion?.instructorId].filter(Boolean))) {
             const id = [vesselId,year,cohort,row.version,recipient].join(':')
             db.prepare('INSERT INTO annual_notices VALUES (?, ?, ?)').run(id,recipient,JSON.stringify({
               id, vessel:row.vessel, vesselId, fleetId:row.fleetId, year, cohort, startsOn:row.startsOn, endsOn:row.endsOn, status:row.status,

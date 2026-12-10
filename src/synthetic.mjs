@@ -80,7 +80,7 @@ export function syntheticStore(path) {
     list, annual,
     close: () => db.close(),
     equipment: equipmentStore(db, transact, hash),
-    command(actor, request, today) {
+    command(actor, request, today, planningYear = Number(today.slice(0,4))) {
       const {jobId, action, data, version, operationId} = request
       const fingerprint = hash({jobId, action, data, version})
       return transact(() => {
@@ -94,7 +94,9 @@ export function syntheticStore(path) {
           if (receipt.fingerprint !== fingerprint) throw new Fault(409, 'Operation ID already used')
           return {jobId: receipt.job, version: receipt.version, replayed: true}
         }
-        if (job.year !== Number(today.slice(0,4))) throw new Fault(409,'Training from a prior year is historical')
+        if (job.year !== planningYear || job.year !== Number(today.slice(0,4))) {
+          throw new Fault(409,'Training updates are limited to the active season')
+        }
         if (action === 'schedule' && [data.startsOn,data.endsOn].some(value => value && !String(value).startsWith(String(job.year) + '-'))) {
           throw new Fault(422,'Use rotation dates from this training year')
         }

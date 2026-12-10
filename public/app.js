@@ -1,11 +1,14 @@
 import {draftsFor, localData, updateDraft, deleteDraft} from './db.js'
 
 const $ = id => document.getElementById(id)
-const statusNames = {available: 'Available', assigned: 'Assigned', in_progress: 'In progress', completed: 'Completed'}
+const statusNames = {available:'Pending', assigned:'Pending', in_progress:'In progress', completed:'Complete'}
+const availabilityNames = {available:'Available',unavailable:'Unavailable',in_progress:'Training in progress',completed:'Training complete'}
+const trainingStatus = job => job.markedPending && job.status === 'in_progress' ? 'Pending' : (statusNames[job.status] ?? job.status)
 const classes = ['First Aid', 'CPR', 'Confined Space', 'Firefighting', 'Basic Rescue', 'Incident Command', 'Drug and Alcohol']
 let config
 let actor
 let jobs = []
+let season = []
 let opened
 let syncing = false
 let offlinePack = false
@@ -291,6 +294,24 @@ async function annualSchedule(selection = {}) {
     node('h3',vessel.vessel + ' · Crew ' + cohort + ' · ' + data.year),
     node('p',(cycleNames[cycle?.status] ?? 'Awaiting current rotation dates') +
       (cycle?.startsOn ? ' · ' + cycle.startsOn + ' to ' + cycle.endsOn : '')))
+  const schedule = node('dl')
+  for (const {id,name} of [{id:'A',name:'Crew A'},{id:'B',name:'Crew B'}]) {
+    const row = data.cycles.find(row => row.vesselId === vessel.vesselId && row.cohort === id)
+    const completed = data.training?.some(job => job.vesselId === vessel.vesselId && job.crew === id + ' Crew')
+    const value = node('dd',(row?.startsOn ? row.startsOn + ' to ' + row.endsOn : 'Dates needed') +
+      (completed || row?.status === 'completed' ? ' · Complete' : ' · Pending'))
+    schedule.append(node('dt',name),value)
+  }
+  panel.append(schedule)
+  const suggestions = data.cycles.filter(row => row.suggestion)
+  if (suggestions.length) {
+    const review = node('section')
+    review.append(node('h3','Crew B suggestions awaiting approval'))
+    for (const row of suggestions) review.append(button(row.vessel + ' · ' +
+      row.suggestion.startsOn + ' to ' + row.suggestion.endsOn, () =>
+      annualSchedule({year:data.year,vesselId:row.vesselId,cohort:'B'})))
+    filters.before(review)
+  }
   if (data.followUps?.length) {
     const queue = node('details')
     queue.append(node('summary','Rotation follow-up (' + data.followUps.length + ')'))
@@ -310,7 +331,10 @@ async function annualSchedule(selection = {}) {
   if (crewA) panel.append(node('p','Crew A this year · ' + cycleNames[crewA.status] +
     (crewA.startsOn ? ' · ' + crewA.startsOn + ' to ' + crewA.endsOn : '') +
     (crewA.flags.length ? ' · ' + crewA.flags.map(flag=>scheduleFlags[flag]).join(' · ') : '')))
-  if (!data.writable) return
+  if (!data.writable) {
+    panel.append(node('p','This Microsoft staging connection is read-only.'))
+    return
+  }
   const archive = node('a','Download annual PDF')
   archive.href = path + '?year=' + data.year + '&archive=pdf'
   const structured = node('a','Download structured history')
@@ -343,6 +367,15 @@ async function annualSchedule(selection = {}) {
     field('Rotation starts','input','startsOn',{type:'date',required:true,value:cycle?.proposed?.startsOn ?? cycle?.startsOn ?? ''}),
     field('Rotation ends','input','endsOn',{type:'date',required:true,value:cycle?.proposed?.endsOn ?? cycle?.endsOn ?? ''})
   ]
+  if (cycle?.suggestion) {
+    const proposal = cycle.suggestion
+    const review = node('section')
+    review.append(node('h3','Review Crew B dates'),
+      node('p',proposal.instructor + ' suggested ' + proposal.startsOn + ' to ' + proposal.endsOn),
+      button('Approve suggested dates', () => save('approve_suggestion')({}),true),
+      button('Decline suggestion', () => save('decline_suggestion')({})))
+    panel.append(review)
+  }
   if (cycle?.request) {
     const requestStates = {prepared:'Draft ready',awaiting_reply:'Awaiting reply',reply_recorded:'Reply recorded'}
     const subject = cycle.request.subject ?? 'Crew ' + cohort + ' rotation dates'
@@ -363,8 +396,8 @@ async function annualSchedule(selection = {}) {
       field('Contact name','input','contact',{required:true,maxLength:100,value:cycle?.request?.contact ?? ''})
     ],save('request_dates')),
     form('Record tentative dates', dates(),save('record_dates')),
-    form(cycle?.confirmation ? 'Approve a schedule revision' : 'Confirm rotation dates',[
-      ...dates(),field('Confirmation source','input','source',{required:true,maxLength:120,
+    form('Set Crew ' + cohort + ' dates',[
+      ...dates(),field('Confirmation source (optional)','input','source',{maxLength:120,
         value:cycle?.request?.contact ?? cycle?.confirmation?.source ?? ''})
     ],save('confirm_dates'))
   )
@@ -381,16 +414,38 @@ async function annualSchedule(selection = {}) {
   }
 }
 
-async function show(job) {
-  opened = job.id
+async function show(job, slot) {
+  opened = slot ? slot.vesselId + '-' + slot.cohort : job.id
   for (const item of $('jobs').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item.dataset.id === opened))
   const region = $('detail')
-  region.replaceChildren(node('h2', job.vessel), node('p', job.crew + ' · ' + (statusNames[job.status] ?? job.status)))
+  region.replaceChildren(node('h2',slot?.vessel ?? job.vessel),node('p',
+    slot ? 'Crew ' + slot.cohort + ' · ' + availabilityNames[slot.availability]
+      : job.crew + ' · ' + trainingStatus(job)))
+  if (slot?.canSuggest) {
+    const path = '/api/v1/scheduling/crew-b-suggestion'
+    const selection = opened
+    const {version,suggestion} = await get(path + '?vesselId=' + encodeURIComponent(slot.vesselId))
+    if (opened !== selection) return
+    if (suggestion) region.append(node('p','Awaiting owner approval · ' +
+      suggestion.startsOn + ' to ' + suggestion.endsOn))
+    region.append(form('Suggest Crew B dates for approval',[
+      field('Suggested start','input','startsOn',{type:'date',required:true,value:suggestion?.startsOn ?? ''}),
+      field('Suggested end','input','endsOn',{type:'date',required:true,value:suggestion?.endsOn ?? ''})
+    ],async data => {
+      await get(path,{vesselId:slot.vesselId,cohort:'B',year:config.planningYear,version,
+        action:'suggest_crew_b',operationId:crypto.randomUUID(),data})
+      await refresh()
+      say('Crew B dates submitted for owner approval.')
+    }))
+  }
+  if (!job) return
+  if (slot && slot.availability !== 'unavailable') region.append(node('p',trainingStatus(job)))
+  const selection = opened
   region.append(node('p', job.startsOn ? job.startsOn + ' to ' + job.endsOn : 'Annual rotation'))
   if (job.flags?.length) region.append(node('p', job.flags.map(flag => scheduleFlags[flag]).join(' · ')))
   if (job.completedOn) region.append(node('p', 'Completed ' + job.completedOn))
   if (config.mode !== 'synthetic' || actor.role === 'customer' ||
-      (job.historical && job.year !== Number(today().slice(0,4)))) return
+      (!offlinePack && job.year !== config.planningYear)) return
   if (offlinePack) {
     if (job.status === 'in_progress' && job.instructorId === actor.id) {
       region.append(attendanceForm(job, true))
@@ -419,15 +474,18 @@ async function show(job) {
     }
   }
   if (actor.role === 'instructor') {
-    if (job.status === 'available') region.append(button('Claim this job', () => command(job, 'claim'), true))
-    if (job.status === 'assigned') region.append(button('Start training', () => command(job, 'start'), true))
+    if (job.status === 'available' && (!slot || slot.availability === 'available')) region.append(button('Claim this job', () => command(job, 'claim'), true))
+    if (job.status === 'assigned' && (!slot || slot.availability === 'available')) region.append(button('Start training', () => command(job, 'start'), true))
+    if (job.annualCycle && job.status === 'in_progress' && !job.markedPending) {
+      region.append(button('Mark pending', () => command(job,'mark_pending')))
+    }
     if (job.status === 'in_progress') {
       region.append(attendanceForm(job))
       region.append(form('Save training notes', [field('Notes', 'textarea', 'notes', {required:true,maxLength:1200})],
         data => command(job,'training_notes',data)))
       region.append(form('Record training document reference', [field('Title', 'input', 'title', {required:true,maxLength:150})],
         data => command(job, 'document', data)))
-      region.append(button('Complete training', async () => {
+      region.append(button('Mark complete', async () => {
         if (confirm('Mark this training as completed?')) await command(job, 'complete', {confirmed:true})
       }, true))
     }
@@ -450,7 +508,7 @@ async function show(job) {
   if (navigator.onLine) {
     try {
       const detail = await get('/api/v1/jobs/' + job.id + '/details')
-      if (opened !== job.id) return
+      if (opened !== selection) return
       if (detail.trainingNotes) region.append(node('h3', 'Training notes'), node('p', detail.trainingNotes))
       if (detail.attendance.length) {
         const rows = node('ul')
@@ -495,7 +553,11 @@ async function openPack() {
 }
 
 async function refresh() {
-  jobs = await get('/api/v1/jobs')
+  const [nextJobs,nextSeason] = await Promise.all([
+    get('/api/v1/jobs'), actor.role === 'customer' ? [] : get('/api/v1/scheduling/season')
+  ])
+  jobs = nextJobs
+  season = nextSeason
   await renderJobs()
   const notices = $('schedule-notices')
   const changes = actor.role === 'instructor' ? await get('/api/v1/scheduling/notices') : []
@@ -507,29 +569,54 @@ async function refresh() {
 async function renderJobs() {
   const filter = $('job-filter').value
   const query = $('vessel-search').value.trim().toLowerCase()
-  const filtered = jobs.filter(job => {
-    const status = filter === 'all' ||
-      (filter === 'historical' && job.historical) ||
-      (filter === 'completed' && job.status === 'completed') ||
-      (!job.historical && !job.upcoming && (filter === 'open' ? job.status !== 'completed' :
-        filter === 'assigned' ? ['assigned','in_progress'].includes(job.status) : job.status === filter))
-    return status && (job.vessel + ' ' + job.crew).toLowerCase().includes(query)
-  })
-  filtered.sort((a, b) => filter === 'completed' ?
-    (b.completedOn ?? '').localeCompare(a.completedOn ?? '') :
-    Number(a.status === 'completed') - Number(b.status === 'completed') ||
-      (a.startsOn ?? '').localeCompare(b.startsOn ?? ''))
-  $('jobs').replaceChildren(...filtered.map(job => {
-    const entry = button('', () => show(job))
-    entry.dataset.id = job.id
-    entry.setAttribute('aria-pressed', String(job.id === opened))
-    entry.append(node('strong', job.vessel), node('span', job.crew + ' · ' + (statusNames[job.status] ?? job.status)))
-    return entry
-  }))
-  if (!filtered.length) $('jobs').append(node('p', 'No jobs match this view.'))
-  const selected = filtered.find(job => job.id === opened)
-  if (selected) await show(selected)
-  else $('detail').replaceChildren(node('p', 'Select a job to see its next steps.'))
+  const matches = (vessel,crew) => (vessel + ' ' + crew).toLowerCase().includes(query)
+  const seasonView = !offlinePack && actor.role !== 'customer' && ['season','available','unavailable'].includes(filter)
+  let entries
+  if (seasonView) {
+    const groups = Map.groupBy(season, slot => slot.vesselId)
+    entries = [...groups.values()].flatMap(slots => {
+      const status = ['available','in_progress','completed'].find(value =>
+        slots.some(slot => slot.availability === value)) ?? 'unavailable'
+      if (filter !== 'season' && filter !== status) return []
+      const matching = slots.filter(slot => matches(slot.vessel,'Crew ' + slot.cohort))
+      return matching.length ? [{vessel:slots[0].vessel,status,slots:matching}] : []
+    }).sort((a,b) => Number(b.status === 'available') - Number(a.status === 'available') || a.vessel.localeCompare(b.vessel))
+  } else {
+    entries = jobs.filter(job => matches(job.vessel,job.crew) && (offlinePack ||
+      (filter === 'historical' ? job.year < config.planningYear :
+        job.status === 'completed' && (actor.role === 'customer' || job.year === config.planningYear))))
+      .sort((a,b) => (b.completedOn ?? '').localeCompare(a.completedOn ?? ''))
+  }
+  const list = $('jobs')
+  list.replaceChildren()
+  let selected
+  const addEntry = (parent,id,title,detail,job,slot) => {
+    const entry = button('', () => show(job,slot))
+    entry.dataset.id = id
+    entry.setAttribute('aria-pressed',String(id === opened))
+    entry.append(node('strong',title),node('span',detail))
+    parent.append(entry)
+    if (id === opened) selected = {job,slot}
+  }
+  const byJob = new Map(jobs.map(job => [job.id,job]))
+  for (const entry of entries) {
+    if (!seasonView) {
+      addEntry(list,entry.id,entry.vessel,entry.crew + ' · ' + trainingStatus(entry),entry)
+      continue
+    }
+    const group = node('section')
+    group.className = 'panel job-list'
+    group.append(node('h3',entry.vessel),node('p',availabilityNames[entry.status]))
+    for (const slot of entry.slots) {
+      const job = byJob.get(slot.jobId)
+      addEntry(group,slot.vesselId + '-' + slot.cohort,'Crew ' + slot.cohort,
+        slot.availability !== 'unavailable' && job ? trainingStatus(job) : '',job,slot)
+    }
+    list.append(group)
+  }
+  if (!entries.length) list.append(node('p','No jobs match this view.'))
+  if (selected) await show(selected.job,selected.slot)
+  else $('detail').replaceChildren(node('p','Select a crew to see its next steps.'))
 }
 
 async function boot() {
@@ -549,6 +636,7 @@ async function boot() {
   }
   offlinePack = false
   $('sign-out').hidden = false
+  $('job-filter').options[0].textContent = config.planningYear + ' schedule'
   if (actor.role === 'customer') $('job-filter').value = 'completed'
   $('owner-tools').hidden = actor.role !== 'owner'
   $('equipment-tab').hidden = config.mode !== 'synthetic'

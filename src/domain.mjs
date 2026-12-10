@@ -7,7 +7,7 @@ export class Fault extends Error {
 
 export const jobFields = [
   'id', 'vessel', 'fleetId', 'vesselId', 'crew', 'startsOn', 'endsOn',
-  'status', 'instructorId', 'version', 'year', 'completedOn', 'annualCycle'
+  'status', 'instructorId', 'version', 'year', 'completedOn', 'annualCycle', 'markedPending'
 ]
 
 export function publicJob(job) {
@@ -30,7 +30,7 @@ export function visible(actor, job, today) {
 
 const statuses = new Set(['available', 'assigned', 'in_progress', 'completed'])
 const actions = {
-  instructor: new Set(['claim', 'start', 'attendance', 'attendance_batch', 'training_notes', 'equipment', 'expense', 'document', 'complete']),
+  instructor: new Set(['claim', 'start', 'attendance', 'attendance_batch', 'training_notes', 'equipment', 'expense', 'document', 'complete', 'mark_pending']),
   owner: new Set(['assign', 'schedule', 'release', 'reopen'])
 }
 
@@ -127,6 +127,7 @@ export function transition(job, actor, action, data, today, findActor) {
       requireStatus(job, 'assigned')
       if (!inWindow(job, today)) throw new Fault(409, 'The training window is closed')
       job.status = 'in_progress'
+      job.markedPending = false
       break
     case 'attendance':
     case 'attendance_batch':
@@ -157,8 +158,14 @@ export function transition(job, actor, action, data, today, findActor) {
       requireStatus(job, 'in_progress')
       job.documents.push({title: text(data.title, 'Document title', 150), status: 'reference_only'})
       break
+    case 'mark_pending':
+      if (!job.annualCycle) throw new Fault(409,'Choose an annual training cycle')
+      requireStatus(job,'assigned','in_progress')
+      job.markedPending = true
+      break
     case 'complete':
       requireStatus(job, 'in_progress')
+      job.markedPending = false
       if (!job.attendance.length || data.confirmed !== true) throw new Fault(422, 'Confirm completion after recording attendance')
       job.status = 'completed'
       job.completedOn = today

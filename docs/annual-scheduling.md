@@ -27,3 +27,10 @@ SharePoint exposes an existing Training Tracker Documents library. The designate
 For an isolated staging archive test, use `ERT_ARCHIVE_MODE=synthetic` with the approved test drive, folder and tenant storage host in `ERT_ARCHIVE_DRIVE`, `ERT_ARCHIVE_FOLDER` and `ERT_ARCHIVE_HOST`. The separately permissioned `ERT_ARCHIVE_CLIENT` uses its own `ERT_ARCHIVE_CERTIFICATE` and `ERT_ARCHIVE_PRIVATE_KEY` (or an existing dedicated `ERT_ARCHIVE_SECRET`). The render service rejects archive delivery configuration in locked and SharePoint read-only modes. In synthetic mode the owner can explicitly save the generated staging PDF. Leave these settings absent until a test folder and credential have been approved.
 
 For the archive writer, use a separate application and a write grant on only the approved folder with `Files.SelectedOperations.Selected`. Do not bind the production folder to synthetic output. Validate a same-content retry and concurrent submission against the test folder, then prove unrelated-folder reads and writes are denied. The runtime checks the configured drive ID, folder ID, exact folder name and folder type before opening an upload session. Production delivery requires approval after verification.
+
+
+## 2027 planning
+
+The owner view defaults to 2027. Select a vessel and Crew A or Crew B, then use **Set Crew A dates** or **Set Crew B dates**. Both crew windows are shown together. Earlier seasons are available for review and export. Availability is evaluated against today in America/Chicago with inclusive edges. A vessel with neither crew in range is Unavailable, including when dates are missing. Earlier windows are never copied.
+
+An instructor assigned to a 2027 annual cycle can suggest Crew B dates for the same vessel. The owner can approve or decline under **Crew B suggestions awaiting approval**. Until approval, the current schedule stays in effect. Pending preserves any training already entered. Completion retains the attendance workflow and records the historical completion. Write workflows are verified against isolated synthetic records. The Microsoft staging connection continues to allow read-only operations.
