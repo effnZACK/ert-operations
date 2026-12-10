@@ -182,6 +182,7 @@ try {
   const proposed = rotate('suggest_crew_b','B',1,{startsOn:'2027-02-15',endsOn:'2027-02-17'})
   assert.equal((await as(submit,secondDevice,'demo-other',proposed)).status,404)
   assert.equal((await as(submit,secondDevice,demoInstructor,proposed)).status,404)
+  assert.equal((await as('/jobs/annual-vessel-1-2027-B/details',secondDevice,demoInstructor)).status,404)
   const aWork = (action,version,data={}) => as('/commands',owner,demoInstructor,{
     action,version,data,jobId:'annual-vessel-1-2027-A',operationId:randomUUID()})
   assert.equal((await aWork('start',1)).status,200)
@@ -259,6 +260,8 @@ try {
   now = new Date('2027-01-13T06:00:00Z')
   assert.equal((await board('A')).windowStatus,'unavailable')
   const pendingVessel = 'annual-vessel-2-2027-A'
+  const requestDates = {...plan('A','request_dates',0,{contact:'Fixture Scheduler',contactKind:'fleet'}),vesselId:'vessel-2'}
+  assert.equal((await call(schedule,owner,requestDates)).status,200)
   const make = (action,version,data={}) => ({action,version,data,jobId:pendingVessel,operationId:randomUUID()})
   const claim = make('claim',0)
   assert.equal((await call('/api/v1/commands',outside,claim)).status,404)
@@ -266,11 +269,12 @@ try {
   assert.deepEqual(await Promise.all(accepted.map(async result=>(await result.json()).replayed)).then(xs=>xs.sort()),[false,true])
   assert.equal((await call('/api/v1/commands',instructor,make('claim',0))).status,409)
   assert.equal((await call('/api/v1/commands',instructor,make('start',1))).status,200)
-  const recorded = {...plan('A','record_crew_a_dates',0,{startsOn:'2027-01-13',endsOn:'2027-01-17'}),vesselId:'vessel-2'}
+  const recorded = {...plan('A','record_crew_a_dates',1,{startsOn:'2027-01-13',endsOn:'2027-01-17'}),vesselId:'vessel-2'}
   assert.equal((await call('/api/v1/scheduling/crew-a-dates',outside,recorded)).status,404)
   assert.equal((await call('/api/v1/scheduling/crew-a-dates',instructor,recorded)).status,200)
   const lazyJob = await (await call('/api/v1/jobs/'+pendingVessel+'/details',instructor)).json()
   assert.equal(lazyJob.status,'in_progress')
+  assert.equal(lazyJob.instructorId,'demo-instructor')
   assert.equal(lazyJob.startsOn,'2027-01-13')
   assert.equal((await call('/api/v1/jobs/annual-vessel-1-2027-B/details',outside)).status,404)
   console.log('External HTTP verification passed: 2027 date entry, strict permission checks, proposals and training status.')

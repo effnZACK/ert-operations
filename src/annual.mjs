@@ -265,7 +265,7 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
         if (prior?.status === 'completed') throw new Fault(409, 'Completed cycle is historical')
         const row = prior ?? {...vessel, year, cohort, status:'tentative', startsOn:null, endsOn:null,
           instructorId:null, confirmation:null, request:null, completedOn:null, version:0, proposed:null}
-        if (!prior) {
+        if (!row.instructorId) {
           const existing = jobs().find(job => job.year === year && job.vesselId === vesselId && crewCode(job.crew) === cohort)
           const assigned = existing?.instructorId && findActor(existing.instructorId)
           if (assigned?.role === 'instructor' && assigned.scopes.some(scope =>
