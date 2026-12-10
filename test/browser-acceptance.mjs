@@ -84,11 +84,26 @@ try {
   await add('A').click()
   await detail.getByLabel('Start Date').fill('2027-01-10')
   await detail.getByLabel('End Date').fill('2027-01-12')
-  await detail.getByRole('button',{name:'Save Dates'}).click()
+  // Reproduce the race by delivering A's follow-up response after B has opened.
+  const refreshRoute = '**/api/v1/owner/scheduling?year=2027'
+  const release = Promise.withResolvers()
+  await owner.route(refreshRoute,async route => {
+    await release.promise
+    await route.continue()
+  },{times:1})
+  try {
+    await Promise.all([
+      owner.waitForRequest(refreshRoute,{timeout:10000}),
+      detail.getByRole('button',{name:'Save Dates'}).click()
+    ])
+    await owner.getByRole('button',{name:'Edit Dates for Northstar Crew A'}).waitFor()
+    await add('B').click()
+    await detail.getByRole('heading',{name:'Crew B · 2027',exact:true}).waitFor()
+  } finally {
+    release.resolve()
+  }
   await owner.getByText('Schedule saved.',{exact:true}).waitFor()
-  await owner.getByRole('button',{name:'Edit Dates for Northstar Crew A'}).waitFor()
-  await add('B').click()
-  await detail.getByRole('heading',{name:'Crew B · 2027',exact:true}).waitFor()
+  assert.equal(await detail.getByRole('heading',{name:'Crew B · 2027',exact:true}).count(),1)
   await detail.getByLabel('Start Date').fill('2027-02-08')
   await detail.getByLabel('End Date').fill('2027-02-09')
   await detail.getByRole('button',{name:'Save Dates'}).click()
