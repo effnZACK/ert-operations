@@ -992,26 +992,138 @@ async function openPortalPreview() {
   const requestPanel = node('section')
   requestPanel.className = 'panel portal-request'
   requestPanel.hidden = true
+  let current = preview.vessels[0]
+  let currentView
+  let picker
+  if (manager) {
+    picker = field('Vessel','input','portalVessel',{type:'search',value:current.name,autocomplete:'off',
+      placeholder:'Search authorized vessels'})
+    picker.className = 'portal-picker'
+    const options = node('div')
+    options.className = 'actions portal-options'
+    options.hidden = true
+    const selectVessel = vessel => {
+      current = vessel
+      input.value = vessel.name
+      options.hidden = true
+      if (currentView) showView(...currentView,false)
+      input.focus()
+      options.hidden = true
+    }
+    const filter = (query='') => {
+      const choices = preview.vessels.filter(vessel=>vessel.name.toLowerCase().includes(query.trim().toLowerCase()))
+      options.replaceChildren(...choices.map(vessel=>button(vessel.name,()=>selectVessel(vessel))))
+      if (!choices.length) options.append(node('p','No authorized vessels match this search.'))
+      options.hidden = false
+    }
+    const input = picker.firstElementChild
+    input.addEventListener('focus',()=>filter())
+    input.addEventListener('input',()=>filter(input.value))
+    input.addEventListener('keydown',event=>{
+      if (event.key !== 'Escape') return
+      options.hidden = true
+      input.value = current.name
+    })
+    const label = picker
+    picker = node('section')
+    picker.className = 'panel portal-vessel-picker'
+    picker.append(label,options)
+    picker.addEventListener('focusout',event=>{
+      if (!picker.contains(event.relatedTarget)) {
+        options.hidden = true
+        input.value = current.name
+      }
+    })
+  }
   const layout = node('div')
   layout.className = 'portal-layout'
   layout.append(content,requestPanel)
 
-  function requestPreview(vessel,item) {
-    const title = node('h2',item ? 'Replacement Request' : 'Item Request')
+  let basket = []
+  let destination
+  let operationId
+  const basketButton = button('Request Basket',()=>showBasket())
+  function basketChanged() {
+    operationId = undefined
+    if (!basket.length) destination = undefined
+    basketButton.textContent = basket.length ? 'Request Basket (' + basket.length + ')' : 'Request Basket'
+  }
+  function showBasket(review = false) {
+    const title = node('h2',review ? 'Review Request' : 'Request Basket')
+    title.tabIndex = -1
+    const lines = node('ul')
+    lines.className = 'portal-basket'
+    for (const [index,line] of basket.entries()) {
+      const row = node('li')
+      row.append(node('strong',line.quantity + ' × ' + line.title),
+        node('p',[line.unit,line.charge === 'no_charge' ? 'No Charge' : null,line.note].filter(Boolean).join(' · ')))
+      if (!review) {
+        const actions = node('div')
+        actions.className = 'actions'
+        const edit = button('Edit',()=>requestPreview(destination,line.item,index))
+        edit.setAttribute('aria-label','Edit '+line.title)
+        const remove = button('Remove',()=>{
+          basket.splice(index,1)
+          basketChanged()
+          showBasket()
+        })
+        remove.setAttribute('aria-label','Remove '+line.title)
+        actions.append(edit,remove)
+        row.append(actions)
+      }
+      lines.append(row)
+    }
+    const actions = node('div')
+    actions.className = 'actions'
+    if (basket.length && review) {
+      actions.append(button('Submit Practice Request',async ()=>{
+        operationId ??= crypto.randomUUID()
+        const result = await get('/api/v1/portal-preview/requests',{operationId,vesselId:destination.id,
+          lines:basket.map(({sourceId,quantity,note,title})=>({sourceId,quantity,note,title}))})
+        basket = []
+        basketChanged()
+        requestPanel.replaceChildren(node('h2','Practice Request Recorded'),
+          node('p',result.reference+' · '+result.destination+' · '+result.lines.length+' lines'),
+          button('Close Request',()=>{requestPanel.hidden = true;heading.focus()}))
+        requestPanel.querySelector('button').focus()
+      },true),button('Edit Basket',()=>showBasket()))
+    } else if (basket.length) actions.append(button('Review Request',()=>showBasket(true),true))
+    actions.append(button('Close Basket',()=>{requestPanel.hidden = true;basketButton.focus()}))
+    requestPanel.replaceChildren(title,node('p',destination ? 'Destination: '+destination.name : 'Your basket is empty.'),lines,actions)
+    requestPanel.hidden = false
+    title.focus()
+  }
+
+  function requestPreview(vessel,item,index) {
+    if (destination && destination.id !== vessel.id) {
+      say('Finish or clear the basket for '+destination.name+' before adding items for '+vessel.name+'.')
+      showBasket()
+      return
+    }
+    const existing = index === undefined ? null : basket[index]
+    const replacement = item && item.kind !== 'consumable'
+    const title = node('h2',replacement ? 'Replacement Request' : 'Item Request')
     title.tabIndex = -1
     const fields = [
-      field('Item','input','item',{required:true,value:item?.title ?? '',readOnly:Boolean(item),maxLength:100}),
-      field('Quantity','input','quantity',{type:'number',min:1,max:100,required:true,value:1}),
-      field('Notes','textarea','notes',{maxLength:400})
+      field('Item','input','item',{required:true,value:existing?.title ?? item?.title ?? '',readOnly:Boolean(item),maxLength:100}),
+      field('Quantity','input','quantity',{type:'number',min:1,max:replacement ? 1 : 100,required:true,value:existing?.quantity ?? 1}),
+      field(replacement ? 'Replacement Reason' : 'Notes','textarea','note',{required:Boolean(replacement),maxLength:400,value:existing?.note ?? ''})
     ]
-    const summary = node('p')
-    summary.setAttribute('role','status')
-    const draft = form('Request Details',fields,data=>{
-      summary.textContent = vessel.name + ' · ' + data.quantity + ' × ' + data.item + ' · Preview only'
+    const editor = form('Request Details',fields,data=>{
+      const duplicate = item && basket.findIndex(line=>line.sourceId === item.id)
+      if (typeof duplicate === 'number' && duplicate !== -1 && duplicate !== index) throw new Error('Edit the existing basket line for this item.')
+      if (index === undefined && basket.length >= 12) throw new Error('Review one request with up to 12 lines.')
+      destination = vessel
+      const line = {item,sourceId:item?.id,title:data.item.trim(),quantity:Number(data.quantity),
+        unit:item?.unit ?? 'each',charge:item?.charge,note:data.note.trim()}
+      if (index === undefined) basket.push(line)
+      else basket[index] = line
+      basketChanged()
+      showBasket()
     },{reset:false})
-    draft.open = true
-    draft.querySelector('button').textContent = 'Preview Request'
-    requestPanel.replaceChildren(title,node('p',vessel.name),draft,summary,
+    editor.open = true
+    editor.querySelector('button').textContent = index === undefined ? 'Add to Basket' : 'Save Line'
+    requestPanel.replaceChildren(title,node('p','Destination: '+vessel.name),editor,
       button('Close Request',()=>{requestPanel.hidden = true; heading.focus()}))
     requestPanel.hidden = false
     title.focus()
@@ -1020,7 +1132,7 @@ async function openPortalPreview() {
   function inventory() {
     const grid = node('div')
     grid.className = 'portal-vessel-grid'
-    for (const vessel of preview.vessels) {
+    for (const vessel of [current]) {
       const group = node('section')
       group.className = 'portal-vessel'
       const vesselHeading = node('h3',vessel.name)
@@ -1035,10 +1147,25 @@ async function openPortalPreview() {
           const status = node('span',item.ready + ' of ' + item.count + ' ready')
           status.className = item.ready === item.count ? 'badge available' : 'badge future'
           itemLabel.append(node('strong',item.title),status)
-          const request = button('Request Replacement',()=>requestPreview(vessel,item))
+          const request = button('Replace',()=>requestPreview(vessel,item))
           request.setAttribute('aria-label','Request replacement for ' + item.title + ' on ' + vessel.name)
           line.append(itemLabel,request)
           rows.append(line)
+          if (item.contents?.length) {
+            const entry = node('li')
+            entry.className = 'portal-kit'
+            const details = node('details')
+            details.append(node('summary','First Aid Kit Contents · Sample'))
+            for (const product of item.contents) {
+              const actions = node('div')
+              actions.className = 'actions'
+              actions.append(node('strong',product.title),node('span',product.charge === 'no_charge' ? 'No Charge' : 'Billable'),
+                button('Add '+product.title,()=>requestPreview(vessel,product)))
+              details.append(actions)
+            }
+            entry.append(details)
+            rows.append(entry)
+          }
         }
         group.append(rows)
       }
@@ -1051,10 +1178,9 @@ async function openPortalPreview() {
   }
 
   function training() {
-    const progress = preview.progress
-    content.append(node('p',progress.completedVessels + ' of ' + progress.vessels + ' vessels complete · ' +
-      progress.completedCrews + ' of ' + progress.requiredCrews + ' crews complete'))
-    for (const vessel of preview.vessels) {
+    const complete = current.training.filter(row=>row.status === 'Complete').length
+    content.append(node('p',complete + ' of ' + current.training.length + ' crews complete for ' + current.name))
+    for (const vessel of [current]) {
       const list = node('ul')
       for (const row of vessel.training) list.append(node('li','Crew ' + row.crew + ' · ' + row.status +
         (row.completedOn ? ' · ' + row.completedOn : '')))
@@ -1064,7 +1190,7 @@ async function openPortalPreview() {
 
   function collectors() {
     content.append(node('p','Specimen collector status from the sample register.'))
-    for (const vessel of preview.vessels) {
+    for (const vessel of [current]) {
       content.append(node('h3',vessel.name))
       if (!vessel.collectors.length) {
         content.append(node('p','No sample collector records.'))
@@ -1080,7 +1206,8 @@ async function openPortalPreview() {
   const views = manager ? [['Inventory',inventory],['Training',training],['Specimen Collectors',collectors]] :
     [['Inventory',inventory],['Resources',()=>content.append(node('p','Vessel guides will appear here after their source and access are verified.'))]]
   function showView(label,render,focus) {
-    for (const tab of tabs.children) tab.setAttribute('aria-current',tab.textContent === label ? 'page' : 'false')
+    currentView = [label,render]
+    for (const tab of tabs.children) if (tab !== basketButton) tab.setAttribute('aria-current',tab.textContent === label ? 'page' : 'false')
     requestPanel.hidden = true
     heading.textContent = label
     content.replaceChildren(heading)
@@ -1088,7 +1215,8 @@ async function openPortalPreview() {
     if (focus) heading.focus()
   }
   for (const [label,render] of views) tabs.append(button(label,()=>showView(label,render,true)))
-  panel.replaceChildren(tabs,layout)
+  tabs.append(basketButton)
+  panel.replaceChildren(...(picker ? [picker] : []),tabs,layout)
   showView(...views[0],false)
   showPanel('portal-panel')
 }
@@ -1159,7 +1287,7 @@ async function boot() {
     return
   }
   $('workspace-title').textContent = 'Vessel Jobs'
-  $('product-name').textContent = 'Instructor workspace'
+  $('product-name').textContent = 'Instructor Workspace'
   showPanel('job-workspace')
   await localData('readwrite', store => {
     const found = store.get(packKey)

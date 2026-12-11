@@ -57,7 +57,7 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
       const length = Number(response.headers.get('content-length'))
       if (!Number.isSafeInteger(length) || length < 1 || length > 128000) throw unavailable()
       const state = await response.json()
-      const availableSeed = state?.profile === null && state.records?.length === 0 && !state.practice
+      const availableSeed = state?.profile === null && state.records?.length === 0 && !state.practice && !state.portalRequests
       if (state?.schema !== 1 || state.year !== year || (!availableSeed && state.profile !== profile) ||
           !Array.isArray(state.records) || state.records.length > 256 ||
           new Set(state.records.map(row=>row.vesselId)).size !== state.records.length) throw unavailable()
@@ -66,7 +66,7 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
             row.version < 1) throw unavailable()
         return {vesselId:row.vesselId,version:row.version,windows:draftWindows(row.windows)}
       })
-      return {state:{schema:1,year,profile,records,practice:state.practice},etag}
+      return {state:{schema:1,year,profile,records,practice:state.practice,portalRequests:state.portalRequests},etag}
     } catch {
       throw unavailable()
     }
@@ -84,6 +84,16 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
   }
 
   return {
+    async submitPortalSample(profile,submit) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const {state,etag} = await open(profile)
+        const {result,records} = submit(state.portalRequests ?? [])
+        if (result.replayed) return result
+        state.portalRequests = records
+        if (await write(state,etag)) return result
+      }
+      throw new Fault(409,'Practice requests changed while saving. Try again.')
+    },
     async readPractice(profile) {
       return (await open(profile)).state.practice
     },

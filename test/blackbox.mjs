@@ -31,6 +31,10 @@ try {
   assert.equal((await call('/healthz')).status,200)
   assert.equal((await call('/api/v1/jobs')).status,401)
   assert.equal((await call('/manifest.webmanifest')).status,200)
+  const logo = await call('/ert-logo.webp')
+  assert.equal(logo.headers.get('content-type'),'image/webp')
+  assert.equal(createHash('sha256').update(Buffer.from(await logo.arrayBuffer())).digest('hex'),
+    '42379f160215b7c978bbac1f04f398a87d5eaa8e4891fd0ef31342e466c229c0')
   const cookie = await login('demo-instructor')
   const owner = await login('demo-owner')
   const summaryPath = '/api/v1/integrations/command-center/summary'
@@ -264,6 +268,28 @@ try {
   assert.equal(Object.hasOwn(vesselPortal,'progress'),false)
   assert.equal((await as(portal+'?vessel=harbor-light',owner,'demo-vessel-northstar')).status,404)
   assert.equal((await as(portal+'?vessel=northstar&item=harbor-kit',owner,'demo-vessel-northstar')).status,404)
+  const basket = {vesselId:'northstar',operationId:randomUUID(),lines:[
+    {sourceId:'north-bandage',quantity:2},{sourceId:'north-meter',quantity:1,note:'Sample monitor fault'}
+  ]}
+  const submitBasket = (options,session=owner,role='demo-vessel-northstar')=>
+    as('/portal-preview/requests',session,role,options)
+  assert.equal((await submitBasket(basket,instructor)).status,403)
+  assert.equal((await submitBasket({...basket,vesselId:'harbor-light'})).status,404)
+  assert.equal((await submitBasket({...basket,lines:[{sourceId:'harbor-kit',quantity:1}]})).status,404)
+  assert.equal((await submitBasket({...basket,lines:[{sourceId:'north-meter',quantity:2,note:'Sample'}]})).status,422)
+  assert.equal((await submitBasket({...basket,lines:[{sourceId:'north-bandage',quantity:0}]})).status,422)
+  const commits = await Promise.all([owner,secondDevice].map(async cookie=>{
+    const response = await submitBasket(basket,cookie)
+    assert.equal(response.status,200)
+    return response.json()
+  }))
+  assert.deepEqual(commits.map(row=>row.replayed).sort(),[false,true])
+  assert.equal(commits[0].reference,commits[1].reference)
+  assert.deepEqual(commits[0].lines.map(row=>[row.kind,row.charge,row.quantity,row.unit]),
+    [['consumable','no_charge',2,'sample pack'],['replacement',undefined,1,'each']])
+  assert.equal((await submitBasket({...basket,lines:[{sourceId:'north-bandage',quantity:3}]})).status,409)
+  const retained = JSON.parse(await draftBlob.request(fixtureBlob,{method:'GET',redirect:'error'}).then(response=>response.text()))
+  assert.equal(retained.portalRequests.length,1)
   const persisted = await (await as(ownerSchedule,secondDevice,demoOwner)).json()
   assert.equal(persisted.cycles.find(row=>row.cohort === 'B').startsOn,agreed.startsOn)
   const notices = await (await as('/scheduling/notices',secondDevice,demoInstructor)).json()

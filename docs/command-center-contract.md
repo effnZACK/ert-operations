@@ -13,3 +13,7 @@ The shared backend provides an owner-session scheduling API in synthetic staging
 The staging navigation destination is `https://ert-operations-staging.onrender.com/?view=annual-scheduling`. ERT keeps the requested view through its sign-in flow and opens it for the owner role. The Command Center link carries no credential. No production service or route uses this staging destination.
 
 The existing summary also returns `annualTraining` with the selected year, vessel count, completed vessels, required crews and completed crews. The shared ERT policy counts Crew A only for ASC and both crews for GRN. This field is additive and includes no record identifiers.
+
+## Grouped Vessel Request Handoff
+
+The production Unified Service Request Intake uses its authoritative request index. The PWA basket currently records one synthetic acknowledgement in Scheduling Practice. A future live handoff must send one stable operation ID and one verified destination, with each source item or asset ID, line type, unit, quantity and applicable replacement reason. The existing intake should return one canonical request ID and retain per-line outcomes for Command Center review. Retries must return that original request. The current published intake contract has not been qualified for grouped lines. Dispatch, payment and stock movements retain their existing approval boundaries.

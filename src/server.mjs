@@ -6,7 +6,7 @@ import {actors, syntheticStore, syntheticRoster} from './synthetic.mjs'
 import {Fault, publicJob, visible, crewAComplete, applicableCrews, applicableJob} from './domain.mjs'
 import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
-import {portalActors,portalPreview} from './portal-preview.mjs'
+import {portalActors,portalPreview,submitPortalSample} from './portal-preview.mjs'
 import {categories, locations} from './equipment.mjs'
 import {createArchiveDelivery} from './archive-delivery.mjs'
 import {annualPdf} from './archive.mjs'
@@ -24,7 +24,8 @@ const files = new Map(Object.entries({
   '/styles.css': ['styles.css', 'text/css'],
   '/sw.js': ['sw.js', 'text/javascript'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
-  '/icon.svg': ['icon.svg', 'image/svg+xml']
+  '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/ert-logo.webp': ['ert-logo.webp', 'image/webp']
 }))
 const policy = [
   "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:",
@@ -102,6 +103,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
     throw new Error('Unsafe or incomplete ERT runtime configuration')
   }
   const synthetic = mode === 'synthetic' ? syntheticStore(database) : null
+  let localPortalRequests = []
   const sessions = new Map()
   const flows = new Map()
   const server = http.createServer(async (req, res) => {
@@ -163,7 +165,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (req.method === 'GET' && files.has(path)) {
         const [name, mime] = files.get(path)
         const bytes = await readFile(new URL('../public/' + name, import.meta.url))
-        res.writeHead(200, {'Content-Type': mime + '; charset=utf-8', 'Content-Length': bytes.length})
+        res.writeHead(200, {'Content-Type': mime, 'Content-Length': bytes.length})
         return res.end(bytes)
       }
       if (!path.startsWith('/api/')) throw new Fault(404, 'Page unavailable')
@@ -204,14 +206,24 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         id:actor.id,name:actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'),role:actor.role,
         practiceAvailable:canPractice,trainingToday:db || practice ? today : undefined
       })
-      if (actor.role === 'fleet_manager' || actor.role === 'vessel') {
-        if (!(practice || local && db) || req.method !== 'GET' || path !== '/api/v1/portal-preview') {
-          throw new Fault(404,'Operation unavailable')
+      if (['fleet_manager','vessel'].includes(actor.role)) {
+        if (practice || local && db) {
+          if (req.method === 'GET' && path === '/api/v1/portal-preview') {
+            return send(res,200,portalPreview(actor,{year:scheduleYear,today,
+              vesselId:url.searchParams.get('vessel'),itemId:url.searchParams.get('item')}))
+          }
+          if (req.method === 'POST' && path === '/api/v1/portal-preview/requests') {
+            const input = await body(req)
+            const submit = previous=>submitPortalSample(actor,input,previous,scheduleYear,today)
+            if (practice) return send(res,200,await rotationDrafts.submitPortalSample(signed.planningProfile,submit))
+            const {records,result} = submit(localPortalRequests)
+            localPortalRequests = records
+            return send(res,200,result)
+          }
         }
-        return send(res,200,portalPreview(actor,{year:scheduleYear,today,
-          vesselId:url.searchParams.get('vessel'),itemId:url.searchParams.get('item')}))
+        throw new Fault(404,'Operation unavailable')
       }
-      if (path === '/api/v1/portal-preview') throw new Fault(404,'Operation unavailable')
+      if (path.startsWith('/api/v1/portal-preview')) throw new Fault(404,'Operation unavailable')
       if (practice && req.method === 'GET') {
         practiceDb = syntheticStore(':memory:',await rotationDrafts.readPractice(signed.planningProfile))
         db = practiceDb

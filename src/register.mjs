@@ -108,3 +108,10 @@ assert.equal(createHash('sha256').update(previewRequirement).digest('hex'), 'bca
 const previewRow = JSON.parse(previewRequirement.toString())
 assert.ok(known.has(previewRow.extends) && !known.has(previewRow.id))
 console.log('Owner-approved portal preview requirement verified.')
+
+known.add(previewRow.id)
+const reviewRequirement = readFileSync(new URL('../docs/portal-review-refinement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(reviewRequirement).digest('hex'), '3959ec13099c1380afa2b0bd160f2d030fa7cb26a5b4caed34abb91ac508359a')
+const reviewRow = JSON.parse(reviewRequirement.toString())
+assert.ok(known.has(reviewRow.extends) && !known.has(reviewRow.id))
+console.log('Owner portal review refinements verified.')
