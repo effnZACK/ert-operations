@@ -29,3 +29,9 @@ Run the fixture suite before enabling. In the hosted test, use two owner session
 ## Equipment service practice
 
 Equipment shows instructor reports to the practice owner. A matching barcode links the report to the existing practice asset at submission, including leading zeros. The report keeps the original barcode. The owner can start service or resolve a report with a dated note. The instructor sees the report status on the original vessel job. Reports, service decisions and retry receipts use the existing isolated practice store. Review updates the report without changing its training version or the asset's location, inspection or inventory record. The practice route cannot write to SharePoint or trigger repair and dispatch providers.
+
+## Fleet and vessel previews
+
+In Scheduling Practice the owner can switch between GRN and ASC Fleet Manager previews and individual Vessel previews. These named test roles are available only inside owner practice or the local synthetic test server. The preview endpoint scopes inventory before returning it and rejects owner, instructor and service credential access on the real routes. Manager sample completion counts use the shared ASC and GRN crew policy. Collector status uses example records with an explicit expiry or an unknown state.
+
+Request previews are form walkthroughs in the browser. They do not create service records, send messages, move inventory, or invoke n8n. The live handoff remains the existing Unified Service Request Intake and Command Center approvals. Vessel resources are held until the source and access are verified.

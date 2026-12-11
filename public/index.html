@@ -11,7 +11,7 @@
 </head>
 <body>
 <a class="skip" href="#content">Skip to workspace</a>
-<header><span class="brand">ERT</span><span class="product">Instructor workspace</span><button id="sign-out" type="button" hidden>Sign Out</button></header>
+<header><span class="brand">ERT</span><span class="product" id="product-name">Instructor workspace</span><button id="sign-out" type="button" hidden>Sign Out</button></header>
 <main id="content">
   <p id="notice" role="status" aria-live="polite"></p>
   <section id="login" class="panel" hidden>
@@ -24,7 +24,7 @@
     </form>
   </section>
   <div id="workspace" hidden>
-    <div class="intro"><h1>Vessel Jobs</h1><p id="identity"></p><div class="actions" id="practice-controls" hidden></div><div class="actions" id="owner-tools" hidden><button type="button" id="job-tab">Vessel Jobs</button><button type="button" id="equipment-tab">Equipment</button><button type="button" id="annual-tab">Schedule & Approvals</button></div></div>
+    <div class="intro"><h1 id="workspace-title">Vessel Jobs</h1><p id="identity"></p><div class="actions" id="practice-controls" hidden></div><div class="actions" id="owner-tools" hidden><button type="button" id="job-tab">Vessel Jobs</button><button type="button" id="equipment-tab">Equipment</button><button type="button" id="annual-tab">Schedule & Approvals</button></div></div>
     <section class="panel" id="schedule-notices" hidden aria-label="Schedule changes"></section>
     <div id="job-workspace" class="workspace">
       <section aria-label="Vessel Roster">
@@ -37,6 +37,7 @@
       <section id="detail" class="panel" tabindex="-1" aria-label="Selected Vessel Job"><p>Select a job to see its next steps.</p></section>
     </div>
     <section class="panel" id="equipment-panel" hidden aria-label="Owner Equipment"></section>
+    <section id="portal-panel" hidden aria-label="Portal Preview"></section>
     <section class="panel" id="annual-panel" hidden aria-label="Schedule & Approvals"></section>
   </div>
 </main>

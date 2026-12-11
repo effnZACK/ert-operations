@@ -146,7 +146,8 @@ async function microsoftSession(role,view) {
   const cookie = start.headers.get('set-cookie').split(';')[0]
   const result = await fetch(readOnlyAddress+'/auth/callback?code='+role+'&state=fixture',{headers:{cookie},redirect:'manual'})
   assert.equal(result.status,303)
-  assert.equal(result.headers.get('location'),view === 'annual-scheduling' ? '/?view=annual-scheduling' : '/')
+  assert.equal(result.headers.get('location'),view === 'annual-scheduling' ? '/?view=annual-scheduling' :
+    view === 'scheduling-practice' ? '/?practice=1' : '/')
   return result.headers.get('set-cookie').split(';')[0]
 }
 
@@ -241,6 +242,28 @@ try {
   assert.equal((await as('/owner/expenses',secondDevice,demoOwner)).status,404)
   assert.equal((await as('/owner/expenses',secondDevice,demoOwner,{})).status,404)
   assert.equal(Object.hasOwn(syncedJob,'expenses'),false)
+  const portal = '/portal-preview'
+  const freshOwner = await microsoftSession('owner','scheduling-practice')
+  assert.equal((await as(portal,'','demo-fleet-grn')).status,401)
+  assert.equal((await as(portal,instructor,'demo-fleet-grn')).status,403)
+  assert.equal((await as(portal,freshOwner,'demo-instructor')).status,404)
+  assert.equal((await as(portal,owner,'demo-fleet-grn',{item:'fixture'})).status,404)
+  assert.equal((await as('/jobs',owner,'demo-fleet-grn')).status,404)
+  assert.equal((await as('/owner/equipment',owner,'demo-vessel-northstar')).status,404)
+  const grn = await (await as(portal,freshOwner,'demo-fleet-grn')).json()
+  assert.deepEqual(grn.vessels.map(row=>row.name),['Northstar','Harbor Light'])
+  assert.equal(grn.progress.requiredCrews,4)
+  assert.equal(grn.vessels[0].collectors[1].status,'Unknown')
+  assert.equal((await as(portal+'?vessel=lake-meridian',owner,'demo-fleet-grn')).status,404)
+  const asc = await (await as(portal,owner,'demo-fleet-asc')).json()
+  assert.equal(asc.progress.requiredCrews,1)
+  assert.deepEqual(asc.vessels[0].training.map(row=>row.crew),['A'])
+  const vesselPortal = await (await as(portal,secondDevice,'demo-vessel-northstar')).json()
+  assert.deepEqual(vesselPortal.vessels.map(row=>row.name),['Northstar'])
+  assert.equal(Object.hasOwn(vesselPortal.vessels[0],'collectors'),false)
+  assert.equal(Object.hasOwn(vesselPortal,'progress'),false)
+  assert.equal((await as(portal+'?vessel=harbor-light',owner,'demo-vessel-northstar')).status,404)
+  assert.equal((await as(portal+'?vessel=northstar&item=harbor-kit',owner,'demo-vessel-northstar')).status,404)
   const persisted = await (await as(ownerSchedule,secondDevice,demoOwner)).json()
   assert.equal(persisted.cycles.find(row=>row.cohort === 'B').startsOn,agreed.startsOn)
   const notices = await (await as('/scheduling/notices',secondDevice,demoInstructor)).json()

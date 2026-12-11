@@ -63,7 +63,7 @@ function field(title, control, name, options = {}) {
   return label
 }
 
-function form(title, fields, submit) {
+function form(title, fields, submit, {reset = true} = {}) {
   const wrapper = node('details')
   wrapper.append(node('summary', title))
   const content = node('form')
@@ -75,7 +75,7 @@ function form(title, fields, submit) {
     create.disabled = true
     try {
       await submit(Object.fromEntries(new FormData(content)))
-      content.reset()
+      if (reset) content.reset()
     } catch (error) { say(error.message || 'Save failed.') } finally { create.disabled = false }
   })
   wrapper.append(content)
@@ -390,7 +390,7 @@ const scheduleFlags = {unconfirmed:'Dates unconfirmed', outdated:'Outdated rotat
 const cycleNames = {tentative:'Tentative', confirmed:'Confirmed', revised:'Revised', completed:'Completed'}
 
 function showPanel(id) {
-  for (const panel of ['job-workspace','equipment-panel','annual-panel']) $(panel).hidden = panel !== id
+  for (const panel of ['job-workspace','equipment-panel','annual-panel','portal-panel']) $(panel).hidden = panel !== id
 }
 
 function choice(title, options, value) {
@@ -825,6 +825,10 @@ async function packJob(job) {
 }
 
 async function openPack() {
+  if (previewRoles.some(role=>role.id === practiceRole) || ['fleet_manager','vessel'].includes(actor?.role)) {
+    say('Reconnect to open the portal preview.')
+    return
+  }
   const pack = await localData('readonly', store => store.get(packKey), 'job-packs')
   if (!pack || pack.expires <= Date.now() || !pack.actorId.startsWith('demo-') || !crewA(pack.job?.crew)) {
     say('Connect to load your jobs. There is no valid offline practice pack on this device.')
@@ -964,13 +968,148 @@ async function renderJobs() {
   }
 }
 
+const previewRoles = [
+  {id:'demo-fleet-grn',name:'Fleet Manager · GRN'},{id:'demo-fleet-asc',name:'Fleet Manager · ASC'},
+  {id:'demo-vessel-northstar',name:'Vessel · Northstar'},{id:'demo-vessel-lake',name:'Vessel · Lake Meridian'}
+]
+
+async function openPortalPreview() {
+  const preview = await get('/api/v1/portal-preview')
+  const manager = preview.role === 'fleet_manager'
+  const portalTitle = manager ? 'Fleet Manager' : 'Vessel Portal'
+  $('workspace-title').textContent = manager ? preview.fleetId + ' Fleet' : preview.vessels[0].name
+  $('product-name').textContent = portalTitle
+  $('identity').textContent = 'Staging Preview · Sample Data'
+  $('schedule-notices').hidden = true
+  const panel = $('portal-panel')
+  const tabs = node('nav')
+  tabs.className = 'actions portal-nav'
+  tabs.setAttribute('aria-label','Portal Views')
+  const content = node('section')
+  content.className = 'panel portal-content'
+  const heading = node('h2')
+  heading.tabIndex = -1
+  const requestPanel = node('section')
+  requestPanel.className = 'panel portal-request'
+  requestPanel.hidden = true
+  const layout = node('div')
+  layout.className = 'portal-layout'
+  layout.append(content,requestPanel)
+
+  function requestPreview(vessel,item) {
+    const title = node('h2',item ? 'Replacement Request' : 'Item Request')
+    title.tabIndex = -1
+    const fields = [
+      field('Item','input','item',{required:true,value:item?.title ?? '',readOnly:Boolean(item),maxLength:100}),
+      field('Quantity','input','quantity',{type:'number',min:1,max:100,required:true,value:1}),
+      field('Notes','textarea','notes',{maxLength:400})
+    ]
+    const summary = node('p')
+    summary.setAttribute('role','status')
+    const draft = form('Request Details',fields,data=>{
+      summary.textContent = vessel.name + ' · ' + data.quantity + ' × ' + data.item + ' · Preview only'
+    },{reset:false})
+    draft.open = true
+    draft.querySelector('button').textContent = 'Preview Request'
+    requestPanel.replaceChildren(title,node('p',vessel.name),draft,summary,
+      button('Close Request',()=>{requestPanel.hidden = true; heading.focus()}))
+    requestPanel.hidden = false
+    title.focus()
+  }
+
+  function inventory() {
+    const grid = node('div')
+    grid.className = 'portal-vessel-grid'
+    for (const vessel of preview.vessels) {
+      const group = node('section')
+      group.className = 'portal-vessel'
+      const vesselHeading = node('h3',vessel.name)
+      group.append(vesselHeading)
+      for (const [type,items] of Map.groupBy(vessel.items,item=>item.type)) {
+        group.append(node('h4',type))
+        const rows = node('ul')
+        rows.className = 'portal-items'
+        for (const item of items) {
+          const line = node('li')
+          const itemLabel = node('div')
+          const status = node('span',item.ready + ' of ' + item.count + ' ready')
+          status.className = item.ready === item.count ? 'badge available' : 'badge future'
+          itemLabel.append(node('strong',item.title),status)
+          const request = button('Request Replacement',()=>requestPreview(vessel,item))
+          request.setAttribute('aria-label','Request replacement for ' + item.title + ' on ' + vessel.name)
+          line.append(itemLabel,request)
+          rows.append(line)
+        }
+        group.append(rows)
+      }
+      const general = button('Request an Item',()=>requestPreview(vessel))
+      general.setAttribute('aria-label','Request an item for ' + vessel.name)
+      group.append(general)
+      grid.append(group)
+    }
+    content.append(grid)
+  }
+
+  function training() {
+    const progress = preview.progress
+    content.append(node('p',progress.completedVessels + ' of ' + progress.vessels + ' vessels complete · ' +
+      progress.completedCrews + ' of ' + progress.requiredCrews + ' crews complete'))
+    for (const vessel of preview.vessels) {
+      const list = node('ul')
+      for (const row of vessel.training) list.append(node('li','Crew ' + row.crew + ' · ' + row.status +
+        (row.completedOn ? ' · ' + row.completedOn : '')))
+      content.append(node('h3',vessel.name),list)
+    }
+  }
+
+  function collectors() {
+    content.append(node('p','Specimen collector status from the sample register.'))
+    for (const vessel of preview.vessels) {
+      content.append(node('h3',vessel.name))
+      if (!vessel.collectors.length) {
+        content.append(node('p','No sample collector records.'))
+        continue
+      }
+      const list = node('ul')
+      for (const row of vessel.collectors) list.append(node('li',row.label + ' · ' + row.status +
+        (row.expires ? ' through ' + row.expires : ' · expiration unavailable')))
+      content.append(list)
+    }
+  }
+
+  const views = manager ? [['Inventory',inventory],['Training',training],['Specimen Collectors',collectors]] :
+    [['Inventory',inventory],['Resources',()=>content.append(node('p','Vessel guides will appear here after their source and access are verified.'))]]
+  function showView(label,render,focus) {
+    for (const tab of tabs.children) tab.setAttribute('aria-current',tab.textContent === label ? 'page' : 'false')
+    requestPanel.hidden = true
+    heading.textContent = label
+    content.replaceChildren(heading)
+    render()
+    if (focus) heading.focus()
+  }
+  for (const [label,render] of views) tabs.append(button(label,()=>showView(label,render,true)))
+  panel.replaceChildren(tabs,layout)
+  showView(...views[0],false)
+  showPanel('portal-panel')
+}
+
 async function boot() {
   config = await get('/api/v1/config')
   $('demo').hidden = config.mode !== 'synthetic'
   $('microsoft').hidden = config.mode !== 'sharepoint_readonly'
   const schedulingLink = new URLSearchParams(location.search).get('view') === 'annual-scheduling'
-  $('microsoft').href = '/auth/microsoft' + (schedulingLink ? '?view=annual-scheduling' : '')
+  const returnView = schedulingLink ? 'annual-scheduling' : practiceRole ? 'scheduling-practice' : null
+  $('microsoft').href = '/auth/microsoft' + (returnView ? '?view='+returnView : '')
   $('key-label').hidden = config.local
+  if (config.local) {
+    const roles = $('demo').elements.namedItem('actorId')
+    for (const role of previewRoles) {
+      if ([...roles.options].some(option=>option.value === role.id)) continue
+      const option = node('option',role.name)
+      option.value = role.id
+      roles.append(option)
+    }
+  }
   try {
     if (practiceRole) {
       const role = practiceRole
@@ -1000,7 +1139,8 @@ async function boot() {
   practiceControls.replaceChildren()
   if (config.practice) {
     const selectRole = choice('Practice Role',[
-      {id:'demo-owner',name:'Owner'},{id:'demo-instructor',name:'Assigned Instructor'},{id:'demo-other',name:'Other Instructor'}
+      {id:'demo-owner',name:'Owner'},{id:'demo-instructor',name:'Assigned Instructor'},
+      {id:'demo-other',name:'Other Instructor'},...previewRoles
     ],practiceRole)
     selectRole.lastChild.addEventListener('change',() => {
       sessionStorage.setItem('ert-practice-role',selectRole.lastChild.value)
@@ -1011,6 +1151,16 @@ async function boot() {
     practiceControls.append(button('Open Scheduling Practice',()=>{location.href = '/?practice=1'}))
   }
   $('equipment-tab').hidden = config.mode !== 'synthetic'
+  if (actor.role === 'fleet_manager' || actor.role === 'vessel') {
+    $('login').hidden = true
+    $('workspace').hidden = false
+    await localData('readwrite',store=>store.clear(),'job-packs').catch(()=>{})
+    await openPortalPreview()
+    return
+  }
+  $('workspace-title').textContent = 'Vessel Jobs'
+  $('product-name').textContent = 'Instructor workspace'
+  showPanel('job-workspace')
   await localData('readwrite', store => {
     const found = store.get(packKey)
     found.onsuccess = () => {

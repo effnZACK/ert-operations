@@ -6,6 +6,7 @@ import {actors, syntheticStore, syntheticRoster} from './synthetic.mjs'
 import {Fault, publicJob, visible, crewAComplete, applicableCrews, applicableJob} from './domain.mjs'
 import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
+import {portalActors,portalPreview} from './portal-preview.mjs'
 import {categories, locations} from './equipment.mjs'
 import {createArchiveDelivery} from './archive-delivery.mjs'
 import {annualPdf} from './archive.mjs'
@@ -124,19 +125,22 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       }
       if (req.method === 'POST' && path === '/auth/demo' && db) {
         const data = await body(req)
-        if (!Object.hasOwn(actors, data.actorId ?? '') || (!local && !sameSecret(data.key, demoKey))) {
+        const roles = local ? {...actors,...portalActors} : actors
+        if (!Object.hasOwn(roles,data.actorId ?? '') || (!local && !sameSecret(data.key, demoKey))) {
           throw new Fault(401, 'Staging login rejected')
         }
         const token = newToken()
         sessions.delete(cookie.token)
-        bounded(sessions, token, {actor: actors[data.actorId]}, 3600000)
+        bounded(sessions, token, {actor: roles[data.actorId]}, 3600000)
         res.setHeader('Set-Cookie', cookie.set(token, 3600))
         return send(res, 200, {ok: true})
       }
       if (req.method === 'GET' && path === '/auth/microsoft' && entra) {
         const {transaction, url:authorizeUrl} = entra.begin()
         const token = newToken()
-        const returnTo = url.searchParams.get('view') === 'annual-scheduling' ? '/?view=annual-scheduling' : '/'
+        const view = url.searchParams.get('view')
+        const returnTo = view === 'annual-scheduling' ? '/?view=annual-scheduling' :
+          view === 'scheduling-practice' ? '/?practice=1' : '/'
         bounded(flows, token, {...transaction,returnTo}, 300000)
         res.writeHead(302, {Location: authorizeUrl, 'Set-Cookie': cookie.set(token, 300)})
         return res.end()
@@ -192,13 +196,22 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (practice) {
         if (!canPractice) throw new Fault(403,'Owner practice access required')
         const role = req.headers['x-ert-practice-role']
-        if (!['demo-owner','demo-instructor','demo-other'].includes(role)) throw new Fault(403,'Choose a practice role')
-        actor = actors[role]
+        if (Object.hasOwn(portalActors,role ?? '')) actor = portalActors[role]
+        else if (['demo-owner','demo-instructor','demo-other'].includes(role)) actor = actors[role]
+        else throw new Fault(403,'Choose a practice role')
       }
       if (req.method === 'GET' && path === '/api/v1/me') return send(res,200,{
         id:actor.id,name:actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'),role:actor.role,
         practiceAvailable:canPractice,trainingToday:db || practice ? today : undefined
       })
+      if (actor.role === 'fleet_manager' || actor.role === 'vessel') {
+        if (!(practice || local && db) || req.method !== 'GET' || path !== '/api/v1/portal-preview') {
+          throw new Fault(404,'Operation unavailable')
+        }
+        return send(res,200,portalPreview(actor,{year:scheduleYear,today,
+          vesselId:url.searchParams.get('vessel'),itemId:url.searchParams.get('item')}))
+      }
+      if (path === '/api/v1/portal-preview') throw new Fault(404,'Operation unavailable')
       if (practice && req.method === 'GET') {
         practiceDb = syntheticStore(':memory:',await rotationDrafts.readPractice(signed.planningProfile))
         db = practiceDb

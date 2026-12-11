@@ -102,3 +102,9 @@ for (const row of portalRows) {
   known.add(row.id)
 }
 console.log('Owner portal scheduling requirements verified.')
+
+const previewRequirement = readFileSync(new URL('../docs/portal-role-preview-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(previewRequirement).digest('hex'), 'bca9e7a85baf86a7412594cc4c08a41457ae20521572ced5a6d50e9897f15d22')
+const previewRow = JSON.parse(previewRequirement.toString())
+assert.ok(known.has(previewRow.extends) && !known.has(previewRow.id))
+console.log('Owner-approved portal preview requirement verified.')
