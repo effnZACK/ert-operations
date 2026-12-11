@@ -1,0 +1,1 @@
+{"id":"ERT-2027-10","extends":"ERT-2027-09","requirement":"Provide a signed owner-only read-only SharePoint record check that reconciles each 2027 crew with the canonical vessel roster, preserves historical counts, and distinguishes missing records from duplicate, protected, or unresolved source records before any separate publishing decision."}

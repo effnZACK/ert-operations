@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#12141b">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.js"></script>
+<title>ERT Instructor</title>
+</head>
+<body>
+<a class="skip" href="#content">Skip to workspace</a>
+<header><img class="brand" src="/ert-logo.webp" width="1000" height="438" alt="Emergency Response Trainers LLC"><span class="product" id="product-name">Instructor Workspace</span><button id="sign-out" type="button" hidden>Sign Out</button></header>
+<main id="content">
+  <p id="notice" role="status" aria-live="polite"></p>
+  <section id="login" class="panel" hidden>
+    <h1>Instructor sign-in</h1>
+    <a class="button" id="microsoft" href="/auth/microsoft" hidden>Continue with Microsoft</a>
+    <form id="demo" hidden>
+      <label>Demo role<select name="actorId"><option value="demo-instructor">Instructor</option><option value="demo-owner">ERT owner</option><option value="demo-other">Other instructor</option><option value="demo-customer">Customer preview</option></select></label>
+      <label id="key-label">Staging access key<input name="key" type="password" autocomplete="off"></label>
+      <button class="primary">Open synthetic workspace</button>
+    </form>
+  </section>
+  <div id="workspace" hidden>
+    <div class="intro"><h1 id="workspace-title">Vessel Jobs</h1><p id="identity"></p><div class="actions" id="practice-controls" hidden></div><nav class="actions workspace-tabs" id="instructor-tools" aria-label="Instructor Views" hidden><button type="button" id="instructor-jobs-tab" aria-current="page">Vessel Jobs</button><button type="button" id="resources-tab">Resources</button></nav><div class="actions" id="owner-tools" hidden><button type="button" id="job-tab">Vessel Jobs</button><button type="button" id="equipment-tab">Equipment</button><button type="button" id="equipment-requests-tab" hidden>Equipment Requests</button><button type="button" id="annual-tab">Schedule & Approvals</button></div></div>
+    <section class="panel" id="schedule-notices" hidden aria-label="Schedule changes"></section>
+    <div id="job-workspace" class="workspace">
+      <section aria-label="Vessel Roster">
+        <div class="toolbar">
+          <label>Find a Vessel<input id="vessel-search" type="search" placeholder="Vessel name or crew"></label>
+          <label>Fleet<select id="fleet-filter"><option value="">All Fleets</option></select></label>
+          <label>Show<select id="job-filter"><option value="season">2027 Schedule</option><option value="available">Available Today</option><option value="soon">Coming Soon</option><option value="pending">Pending and In Progress</option><option value="unavailable">Unavailable Today</option><option value="completed">Completed This Season</option><option value="historical">History</option></select></label>
+        </div>
+        <div id="jobs" class="job-list"></div></section>
+      <section id="detail" class="panel" tabindex="-1" aria-label="Selected Vessel Job"><p>Select a job to see its next steps.</p></section>
+    </div>
+    <section class="panel" id="equipment-panel" hidden aria-label="Owner Equipment"></section>
+    <section class="panel" id="resources-panel" hidden aria-label="Instructor Resources"></section>
+    <section id="portal-panel" hidden aria-label="Portal Preview"></section>
+    <section class="panel" id="equipment-requests-panel" hidden aria-label="Equipment Requests"></section>
+    <section class="panel" id="annual-panel" hidden aria-label="Schedule & Approvals"></section>
+  </div>
+</main>
+</body></html>
