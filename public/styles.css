@@ -176,3 +176,13 @@ main { padding-top: 1.15rem; }
 .portal-basket { margin: var(--space-2) 0; padding: 0; list-style: none; }
 .portal-basket li { border-bottom: 1px solid var(--line); padding-block: var(--space-2); }
 .portal-basket p { color: var(--muted); }
+
+.workspace-tabs [aria-current="page"] { background: #e8efff; color: #173aa2; font-weight: 750; }
+.resource-groups { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap: var(--space-3); }
+.resource-group { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-3); }
+.resource-group h2 { margin: 0; font-size: 1.17rem; }
+.resource-group ul { padding: 0; margin: var(--space-2) 0 0; list-style: none; }
+.resource-group li { display: flex; align-items: center; justify-content: space-between; gap: .65rem; min-height: var(--control); }
+.resource-group li + li { border-top: 1px solid var(--line); }
+.resource-group a { display: flex; align-items: center; min-height: var(--control); }
+.resource-group .badge { flex: 0 0 auto; }

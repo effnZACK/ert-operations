@@ -132,7 +132,7 @@ const jobs = [{id:'legacy',vesselId:'1',vessel:'Northstar',fleetId:'fleet-fixtur
 const entra = {
   begin:()=>({transaction:{state:'fixture'},url:'https://login.fixture.test'}),
   finish:async code => code === 'owner' ? {id:'owner',role:'owner',scopes:[],planningProfile:'signed-fixture-profile'} :
-    {id:'instructor',role:'instructor',scopes:[{vesselId:'1',fleetId:'fleet-fixture'}]}
+    {id:'instructor',role:'instructor',scopes:[{vesselId:'1',fleetId:code === 'grn' ? 'GRN' : 'fleet-fixture'}]}
 }
 const draftBlob = blobFixture()
 const readOnly = createServer({mode:'sharepoint_readonly',origin:readOnlyOrigin,entra,planningYear:2027,
@@ -204,6 +204,28 @@ try {
     method:data === undefined ? 'GET' : 'POST',
     headers:{cookie,origin:readOnlyOrigin,'X-ERT-Practice-Role':role,'Content-Type':'application/json'},
     body:data === undefined ? undefined : JSON.stringify(data)})
+  const resourcesPath = '/instructor/resources'
+  const resourceCall = (session) => fetch(readOnlyAddress+'/api/v1'+resourcesPath,{headers:session ? {cookie:session} : {}})
+  assert.equal((await resourceCall(null)).status,401)
+  assert.equal((await resourceCall(owner)).status,403)
+  const signedInstructorResponse = await resourceCall(instructor)
+  assert.equal(signedInstructorResponse.headers.get('cache-control'),'no-store')
+  const liveReferences = await signedInstructorResponse.json()
+  assert.equal(liveReferences.sample,false)
+  assert.ok(liveReferences.resources.every(entry=>new URL(entry.url).hostname === 'ertrainers.sharepoint.com'))
+  assert.ok(liveReferences.resources.some(entry=>entry.title === 'Blank Training Log'))
+  assert.equal(liveReferences.resources.some(entry=>entry.title === 'GRN Class Offering'),false)
+  assert.equal(liveReferences.resources.some(entry=>entry.title === 'Vessel Contacts'),false)
+  const grnInstructor = await microsoftSession('grn','scheduling-practice')
+  const withGrn = await (await resourceCall(grnInstructor)).json()
+  assert.equal(withGrn.resources.some(entry=>entry.title === 'GRN Class Offering'),true)
+  const materialPreview = await (await as(resourcesPath,owner,'demo-instructor')).json()
+  assert.equal(materialPreview.sample,true)
+  assert.ok(materialPreview.resources.every(entry=>!Object.hasOwn(entry,'url')))
+  const ascPreview = await (await as(resourcesPath,owner,'demo-other')).json()
+  assert.equal(ascPreview.resources.some(entry=>entry.title === 'GRN Class Offering'),false)
+  assert.equal((await as(resourcesPath,owner,'demo-vessel-northstar')).status,404)
+  assert.equal((await as(resourcesPath,instructor,'demo-instructor')).status,403)
   const rotate = (action,cohort,version,data,vesselId='vessel-1') => ({
     action,cohort,version,data,vesselId,year:2027,operationId:randomUUID()})
   const ownerSchedule = '/owner/scheduling'

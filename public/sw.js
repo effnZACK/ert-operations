@@ -1,4 +1,4 @@
-const version = 'ert-shell-v19'
+const version = 'ert-shell-v20'
 const shell = ['/', '/app.js', '/db.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/ert-logo.webp']
 self.addEventListener('install', event => event.waitUntil(caches.open(version).then(cache => cache.addAll(shell))))
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys =>

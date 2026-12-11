@@ -122,3 +122,10 @@ assert.equal(createHash('sha256').update(retryRequirement).digest('hex'), 'a6fd3
 const retryRow = JSON.parse(retryRequirement.toString())
 assert.ok(known.has(retryRow.extends) && !known.has(retryRow.id))
 console.log('Owner-approved portal retry requirement verified.')
+
+known.add(retryRow.id)
+const resourceRequirement = readFileSync(new URL('../docs/instructor-resources-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(resourceRequirement).digest('hex'), '85910e279f14fd11f180d174e9c6073c62732379c82cb95d43b7a4cabb792aeb')
+const resourceRow = JSON.parse(resourceRequirement.toString())
+assert.ok(known.has(resourceRow.extends) && !known.has(resourceRow.id))
+console.log('Instructor SharePoint resources requirement verified.')

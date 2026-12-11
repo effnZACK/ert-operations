@@ -390,7 +390,12 @@ const scheduleFlags = {unconfirmed:'Dates unconfirmed', outdated:'Outdated rotat
 const cycleNames = {tentative:'Tentative', confirmed:'Confirmed', revised:'Revised', completed:'Completed'}
 
 function showPanel(id) {
-  for (const panel of ['job-workspace','equipment-panel','annual-panel','portal-panel']) $(panel).hidden = panel !== id
+  const resourceView = id === 'resources-panel'
+  if (actor?.role === 'instructor') $('workspace-title').textContent = resourceView ? 'Instructor Resources' : 'Vessel Jobs'
+  $('resources-tab').setAttribute('aria-current',resourceView ? 'page' : 'false')
+  $('instructor-jobs-tab').setAttribute('aria-current',resourceView ? 'false' : 'page')
+  $('schedule-notices').hidden = resourceView || $('schedule-notices').childElementCount < 2
+  for (const panel of ['job-workspace','equipment-panel','annual-panel','portal-panel','resources-panel']) $(panel).hidden = panel !== id
 }
 
 function choice(title, options, value) {
@@ -873,7 +878,7 @@ async function refresh() {
   const notices = $('schedule-notices')
   const loaded = actor.role === 'instructor' ? await get('/api/v1/scheduling/notices') : []
   const changes = navigator.onLine ? loaded : loaded.filter(change=>change.cohort === 'A')
-  notices.hidden = changes.length === 0
+  notices.hidden = changes.length === 0 || !$('resources-panel').hidden
   notices.replaceChildren(node('h2','Schedule Changes'), ...changes.map(change => node('p',
     change.vessel + ' · Crew ' + change.cohort + ' · ' + (change.proposalRejected ? 'Suggestion rejected' :
       change.assignmentEnded ? 'Assignment ended' :
@@ -965,6 +970,56 @@ async function renderJobs() {
   else {
     $('detail').replaceChildren(node('p','Select a crew to see its next steps.'))
     await renderDrafts()
+  }
+}
+
+let resourceViewId = 0
+async function openResources() {
+  const view = ++resourceViewId
+  const panel = $('resources-panel')
+  panel.replaceChildren(node('p','Loading resources…'))
+  showPanel('resources-panel')
+  const title = $('workspace-title')
+  title.tabIndex = -1
+  title.focus()
+  if (!navigator.onLine) {
+    panel.replaceChildren(node('p','Reconnect to open SharePoint resources.'))
+    return
+  }
+  try {
+    const data = await get('/api/v1/instructor/resources')
+    if (view !== resourceViewId || panel.hidden) return
+    const caption = data.sample ? 'Practice preview. Documents open from the signed instructor workspace.' :
+      'Opens in SharePoint with your Microsoft account. These resources require an internet connection.'
+    panel.replaceChildren(node('p',caption))
+    const groups = node('div')
+    groups.className = 'resource-groups'
+    for (const [category,rows] of Map.groupBy(data.resources,row=>row.category)) {
+      const group = node('section')
+      group.className = 'resource-group'
+      group.append(node('h2',category))
+      const list = node('ul')
+      for (const row of rows) {
+        const item = node('li')
+        const format = node('span',row.format)
+        format.className = 'badge'
+        if (row.url) {
+          const link = node('a',row.title)
+          link.href = row.url
+          link.target = '_blank'
+          link.rel = 'noopener noreferrer'
+          item.append(link,format)
+        } else item.append(node('span',row.title),format)
+        list.append(item)
+      }
+      group.append(list)
+      groups.append(group)
+    }
+    panel.append(groups)
+  } catch (error) {
+    if (view !== resourceViewId || panel.hidden) return
+    panel.replaceChildren(node('p',error.status === 403 ? 'These resources require an authorized instructor account.' :
+      'Resources could not be loaded. Reconnect and try again.'))
   }
 }
 
@@ -1305,6 +1360,7 @@ async function boot() {
   $('job-filter').options[0].textContent = config.planningYear + ' Schedule'
   $('job-filter').value = actor.role === 'customer' ? 'completed' : actor.role === 'instructor' ? sessionStorage.getItem(jobFilterKey()) ?? 'available' : 'season'
   $('owner-tools').hidden = actor.role !== 'owner'
+  $('instructor-tools').hidden = actor.role !== 'instructor'
   const practiceControls = $('practice-controls')
   practiceControls.hidden = !actor.practiceAvailable
   practiceControls.replaceChildren()
@@ -1380,6 +1436,8 @@ $('sign-out').addEventListener('click', async () => {
     location.reload()
   } catch (error) { say(error.message) }
 })
+$('instructor-jobs-tab').addEventListener('click',()=>showPanel('job-workspace'))
+$('resources-tab').addEventListener('click',()=>openResources())
 $('job-tab').addEventListener('click', () => {
   showPanel('job-workspace')
 })
@@ -1391,9 +1449,20 @@ $('fleet-filter').addEventListener('change', () => renderJobs().catch(error => s
 $('vessel-search').addEventListener('input', () => renderJobs().catch(error => say(error.message)))
 $('annual-tab').addEventListener('click', () => annualSchedule().catch(error => say(error.message)))
 $('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))
-addEventListener('online', () => (offlinePack ? boot() : refresh().then(sync).then(renderDrafts)).catch(error => say(error.message)))
+addEventListener('online', () => {
+  if (offlinePack) {
+    boot().catch(error=>say(error.message))
+    return
+  }
+  if (actor?.role === 'instructor' && !$('resources-panel').hidden) openResources()
+  refresh().then(sync).then(renderDrafts).catch(error=>say(error.message))
+})
 addEventListener('offline', () => {
   if (actor?.role === 'instructor') {
+    if (!$('resources-panel').hidden) {
+      resourceViewId++
+      $('resources-panel').replaceChildren(node('p','Reconnect to open SharePoint resources.'))
+    }
     $('schedule-notices').replaceChildren()
     renderJobs().catch(error=>say(error.message))
   }

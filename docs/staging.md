@@ -39,3 +39,9 @@ Practice baskets collect sample consumables, replacements and general items acro
 The primary portal header uses the original owner-supplied WebP without conversion. Managers search authorized vessels and select one destination at a time. Actual kit contents and order units are a separate source reconciliation requirement.
 
 Practice requests preserve a pending basket's operation ID across reloads in its current browser tab. An uncertain result keeps the destination and lines locked until a retry returns the original receipt. The most recent receipt can be reopened in that tab. The browser state is scoped to the signed practice owner and selected sample role, and sign-out clears it.
+
+### Instructor Resources
+
+Signed instructors can open the training materials library, guide, training plan, blank training log and class times in SharePoint. The GRN class offering is listed for instructors with GRN scope. SharePoint applies the instructor’s existing Microsoft access to each link. Practice gives sample labels. The view requires a connection and the links are excluded from offline storage.
+
+SharePoint metadata confirms all six destinations. Automated role, fleet and mobile checks use controlled sign-in fixtures. End-to-end document opening under an existing instructor identity remains part of signed acceptance.

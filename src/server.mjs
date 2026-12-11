@@ -6,6 +6,7 @@ import {actors, syntheticStore, syntheticRoster} from './synthetic.mjs'
 import {Fault, publicJob, visible, crewAComplete, applicableCrews, applicableJob} from './domain.mjs'
 import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
+import {instructorResources} from './instructor-resources.mjs'
 import {portalActors,portalPreview,submitPortalSample} from './portal-preview.mjs'
 import {categories, locations} from './equipment.mjs'
 import {createArchiveDelivery} from './archive-delivery.mjs'
@@ -224,6 +225,10 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         throw new Fault(404,'Operation unavailable')
       }
       if (path.startsWith('/api/v1/portal-preview')) throw new Fault(404,'Operation unavailable')
+      if (path === '/api/v1/instructor/resources') {
+        if (req.method !== 'GET') throw new Fault(404,'Operation unavailable')
+        return send(res,200,instructorResources(actor,practice || mode === 'synthetic'))
+      }
       if (practice && req.method === 'GET') {
         practiceDb = syntheticStore(':memory:',await rotationDrafts.readPractice(signed.planningProfile))
         db = practiceDb
