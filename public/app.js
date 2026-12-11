@@ -268,8 +268,55 @@ async function renderDrafts() {
   $('detail').append(section)
 }
 
+const reportStatuses = {owner_review:'Needs Review',in_service:'Service In Progress',resolved:'Resolved'}
+
+function equipmentReports(reports) {
+  const active = reports.filter(report=>report.status !== 'resolved')
+  const review = node('section')
+  review.append(node('h3','Service Reports'))
+  if (!active.length) review.append(node('p','No equipment reports need follow-up.'))
+  const renderReport = report => {
+    const card = node('details')
+    card.append(node('summary',report.vessel + ' · ' + reportStatuses[report.status]),
+      node('p',report.description),node('p',[report.crew,report.reportedOn,report.barcode && 'Barcode ' + report.barcode].filter(Boolean).join(' · ')))
+    if (report.asset) card.append(node('p',report.asset.title + ' · ' + report.asset.location))
+    if (report.decisions?.length) {
+      const history = node('ul')
+      for (const entry of report.decisions) history.append(node('li',entry.on + ' · ' + reportStatuses[entry.status] + ' · ' + entry.note))
+      card.append(history)
+    }
+    if (report.status !== 'resolved') {
+      const options = [{id:'resolve',name:'Resolve Report'}]
+      if (report.status === 'owner_review') options.unshift({id:'begin',name:'Start Service'})
+      const action = choice('Decision',options)
+      action.lastChild.name = 'action'
+      let pending
+      card.append(form('Record Service Decision',[
+        action,field('Service note','textarea','note',{required:true,maxLength:700})
+      ],async ({action,note})=>{
+        if (!pending || pending.action !== action || pending.note !== note) {
+          pending = {jobId:report.jobId,reportNumber:report.reportNumber,version:report.version,
+            operationId:crypto.randomUUID(),action,note}
+        }
+        await get('/api/v1/owner/equipment-reports',pending)
+        await equipmentInventory()
+        say('Service decision saved.')
+      }))
+    }
+    return card
+  }
+  review.append(...active.map(renderReport))
+  const resolved = reports.filter(report=>report.status === 'resolved')
+  if (resolved.length) {
+    const history = node('details')
+    history.append(node('summary','Resolved Reports (' + resolved.length + ')'),...resolved.map(renderReport))
+    review.append(history)
+  }
+  return review
+}
+
 async function equipmentInventory() {
-  const data = await get('/api/v1/owner/equipment')
+  const [data,reports] = await Promise.all([get('/api/v1/owner/equipment'),get('/api/v1/owner/equipment-reports')])
   showPanel('equipment-panel')
   const panel = $('equipment-panel')
   panel.hidden = false
@@ -325,7 +372,7 @@ async function equipmentInventory() {
   tools.className = 'toolbar'
   tools.append(field('Search Equipment','input','equipmentSearch',{type:'search'}))
   tools.firstChild.replaceChild(search,tools.firstChild.lastChild)
-  panel.replaceChildren(node('h2', 'Equipment'), tools, results, editor(null), item)
+  panel.replaceChildren(node('h2', 'Equipment'), equipmentReports(reports), tools, results, editor(null), item)
   list()
 }
 
@@ -749,7 +796,7 @@ async function show(job, slot) {
       for (const group of ['equipment','expenses','documents']) {
         if (!detail[group].length) continue
         const rows = node('ul')
-        for (const row of detail[group]) rows.append(node('li', (row.description ?? row.title) + ' · ' + row.status.replaceAll('_', ' ')))
+        for (const row of detail[group]) rows.append(node('li', (row.description ?? row.title) + ' · ' + (group === 'equipment' ? reportStatuses[row.status] : row.status.replaceAll('_', ' '))))
         region.append(node('h3', group[0].toUpperCase() + group.slice(1)), rows)
       }
     } catch (error) { if (error.status) say(error.message) }

@@ -57,6 +57,19 @@ export function equipmentChange(asset, action, data, today, actor, id) {
   return asset
 }
 
+export function equipmentReportChange(report, action, note, today, actor) {
+  if (actor.role !== 'owner') throw new Fault(403,'Owner access required')
+  const next = {begin:'in_service',resolve:'resolved'}
+  if (!Object.hasOwn(next,action)) throw new Fault(422,'Choose an equipment review action')
+  if (report.status === 'resolved' || (action === 'begin' && report.status !== 'owner_review')) {
+    throw new Fault(409,'The equipment report already moved to a different status')
+  }
+  const status = next[action]
+  const version = (report.version ?? 0) + 1
+  const decision = {status, note:required(note,700), on:today, by:actor.id}
+  return {...report,status,version,decisions:[...(report.decisions ?? []),decision]}
+}
+
 export function equipmentStore(db, transact, hash) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS equipment (id TEXT PRIMARY KEY, barcode TEXT NOT NULL UNIQUE, record TEXT NOT NULL);
@@ -73,6 +86,10 @@ export function equipmentStore(db, transact, hash) {
   const get = db.prepare('SELECT record FROM equipment WHERE id = ?')
   const receipt = db.prepare('SELECT * FROM equipment_receipts WHERE actor = ? AND operation = ?')
   return {
+    findByBarcode(barcode) {
+      const row = db.prepare('SELECT record FROM equipment WHERE barcode = ?').get(barcode.toUpperCase())
+      return row ? JSON.parse(row.record) : null
+    },
     list() {
       return db.prepare('SELECT record FROM equipment ORDER BY barcode').all().map(row => JSON.parse(row.record))
     },

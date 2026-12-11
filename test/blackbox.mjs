@@ -76,12 +76,34 @@ try {
   const entry = event('attendance',{className:'CPR',sessionDate:'2026-12-10',attendees:4},2)
   const retries = await Promise.all([1,2].map(() => call('/api/v1/commands',{cookie,data:entry}).then(response => response.json())))
   assert.deepEqual(retries.map(x=>x.replayed).sort(),[false,true])
-  assert.equal((await call('/api/v1/commands',{cookie,data:event('equipment',{description:'Training radio issue'},3)})).status,200)
+  assert.equal((await call('/api/v1/commands',{cookie,data:event('equipment',{description:'Training monitor issue',barcode:'000101'},3)})).status,200)
   assert.equal((await call('/api/v1/commands',{cookie,data:event('expense',{cents:2499,date:'2026-12-10',description:'Mileage review'},4)})).status,200)
   assert.equal((await call('/api/v1/commands',{cookie,data:event('document',{title:'Instructor notes'},5)})).status,200)
   assert.equal((await call('/api/v1/commands',{cookie,data:event('complete',{confirmed:true},6)})).status,200)
   const queue = await (await call('/api/v1/owner/queue',{cookie:owner})).json()
   assert.deepEqual({equipment:queue.equipment, expenses:queue.expenses},{equipment:1,expenses:1})
+  const reportsPath = '/api/v1/owner/equipment-reports'
+  assert.equal((await call(reportsPath,{cookie})).status,403)
+  assert.equal((await call(reportsPath,{bearer:bridgeKey})).status,401)
+  const reports = await (await call(reportsPath,{cookie:owner})).json()
+  assert.deepEqual(reports[0].asset,{title:'Training gas monitor',location:'Training storage'})
+  const decision = {jobId:'job-101',reportNumber:1,version:0,
+    operationId:randomUUID(),action:'begin',note:'Investigating monitor alert'}
+  assert.equal((await call(reportsPath,{cookie,data:decision})).status,403)
+  assert.equal((await call(reportsPath,{cookie:owner,data:{...decision,reportNumber:99}})).status,404)
+  const began = await Promise.all([decision,decision].map(data=>call(reportsPath,{cookie:owner,data}).then(response=>response.json())))
+  assert.deepEqual(began.map(reply=>reply.replayed).sort(),[false,true])
+  const finish = {...decision,action:'resolve',note:'Replaced monitor in practice',operationId:randomUUID()}
+  assert.equal((await call(reportsPath,{cookie:owner,data:finish})).status,409)
+  assert.equal((await call(reportsPath,{cookie:owner,data:{...finish,version:1}})).status,200)
+  const reviewed = (await (await call(reportsPath,{cookie:owner})).json())[0]
+  assert.deepEqual(reviewed.decisions.map(row=>row.status),['in_service','resolved'])
+  const ownJob = await (await call('/api/v1/jobs/job-101/details',{cookie})).json()
+  assert.deepEqual(ownJob.equipment,[{description:'Training monitor issue',status:'resolved',barcode:'000101'}])
+  assert.equal(ownJob.version,7)
+  assert.equal((await (await call('/api/v1/owner/queue',{cookie:owner})).json()).equipment,0)
+  const inventory = await (await call('/api/v1/owner/equipment',{cookie:owner})).json()
+  assert.equal(inventory.assets[0].version,1)
   const csv = await (await call('/api/v1/jobs/job-101/training-log',{cookie})).text()
   assert.match(csv, /"Northstar","A Crew","CPR","2026-12-10","4"/)
   assert.equal((await call('/auth/logout',{cookie,data:{}})).status,200)
@@ -164,6 +186,7 @@ try {
   assert.deepEqual(planAfterSave.cycles,info.cycles)
   assert.deepEqual(planAfterSave.publicationReview,info.publicationReview)
   assert.equal(planAfterSave.writable,false)
+  assert.equal((await fetch(readOnlyAddress+'/api/v1/owner/equipment-reports',{headers:{cookie:owner}})).status,403)
   const practice = '/api/practice/v1'
   const as = (path,cookie,role,data) => fetch(readOnlyAddress+practice+path,{
     method:data === undefined ? 'GET' : 'POST',
@@ -197,6 +220,16 @@ try {
   assert.equal((await as(submit,secondDevice,demoInstructor,{...proposed,version:3,operationId:randomUUID()})).status,200)
   const agreed = {startsOn:'2027-02-16',endsOn:'2027-02-18'}
   assert.equal((await as(ownerSchedule,owner,demoOwner,rotate('approve_suggestion','B',4,agreed))).status,200)
+  assert.equal((await aWork('equipment',3,{description:'Fixture service request without a barcode'})).status,200)
+  const servicePath = '/owner/equipment-reports'
+  assert.equal((await as(servicePath,secondDevice,demoInstructor)).status,403)
+  const practiceReport = (await (await as(servicePath,secondDevice,demoOwner)).json())[0]
+  assert.equal(practiceReport.asset,null)
+  const closeReport = {jobId:practiceReport.jobId,reportNumber:practiceReport.reportNumber,version:practiceReport.version,
+    action:'resolve',note:'Reviewed without an asset match',operationId:randomUUID()}
+  assert.equal((await as(servicePath,secondDevice,demoOwner,closeReport)).status,200)
+  const syncedJob = await (await as('/jobs/annual-vessel-1-2027-A/details',owner,demoInstructor)).json()
+  assert.deepEqual(syncedJob.equipment,[{description:'Fixture service request without a barcode',status:'resolved'}])
   const persisted = await (await as(ownerSchedule,secondDevice,demoOwner)).json()
   assert.equal(persisted.cycles.find(row=>row.cohort === 'B').startsOn,agreed.startsOn)
   const notices = await (await as('/scheduling/notices',secondDevice,demoInstructor)).json()

@@ -301,6 +301,19 @@ export function createServer({mode, origin, demoKey, local = false, database = '
           return send(res,200,await mutate(store=>store.annual.command(actor,input,today,scheduleYear)))
         }
       }
+      if (path === '/api/v1/owner/equipment-reports') {
+        if (actor.role !== 'owner' || !canWrite) throw new Fault(403,'Synthetic owner equipment access required')
+        if (req.method === 'GET') return send(res,200,db.equipmentReports(actor))
+        if (req.method === 'POST') {
+          const data = await body(req)
+          if (!safeId.test(data.jobId ?? '') || !operation.test(data.operationId ?? '') ||
+              !Number.isSafeInteger(data.version) || data.version < 0 ||
+              !Number.isSafeInteger(data.reportNumber) || data.reportNumber < 1) {
+            throw new Fault(422,'Equipment review fields are incomplete')
+          }
+          return send(res,200,await mutate(store=>store.reviewEquipment(actor,data,today)))
+        }
+      }
       if (path === '/api/v1/owner/equipment') {
         if (actor.role !== 'owner' || !canWrite) throw new Fault(403, 'Synthetic owner equipment access required')
         if (req.method === 'GET') return send(res, 200, {assets:db.equipment.list(), categories, locations})
@@ -342,7 +355,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         if (actor.role !== 'owner') throw new Fault(403, 'Owner access required')
         const jobs = await list()
         return send(res, 200, {open: jobs.filter(job => !job.historical && !job.upcoming).length,
-          equipment: jobs.reduce((total, job) => total + (job.equipment?.length ?? 0), 0),
+          equipment: jobs.reduce((total, job) => total + (job.equipment ?? []).filter(report=>report.status !== 'resolved').length, 0),
           expenses: jobs.reduce((total, job) => total + (job.expenses?.length ?? 0), 0)})
       }
       const match = path.match(/^\/api\/v1\/jobs\/([\w-]{1,100})\/(training-log|details)$/)
@@ -353,7 +366,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       if (actor.role === 'customer') throw new Fault(403, 'Approved summary only')
       if (match[2] === 'details') {
         return send(res, 200, {...publicJob(job), attendance: job.attendance ?? [], trainingNotes: job.trainingNotes ?? '',
-          equipment: job.equipment ?? [], expenses: job.expenses ?? [], documents: job.documents ?? []})
+          equipment: (job.equipment ?? []).map(({description,status,barcode})=>({description,status,barcode})), expenses: job.expenses ?? [], documents: job.documents ?? []})
       }
       if (!db || job.status !== 'completed') throw new Fault(409, 'A completed training log is required')
       const rows = url.searchParams.get('format') !== 'sessions'

@@ -181,7 +181,8 @@ export function transition(job, actor, action, data, today, findActor) {
       break
     case 'equipment': {
       requireStatus(job, 'assigned', 'in_progress', 'completed')
-      const issue = {description: text(data.description, 'Issue', 700), status: 'owner_review'}
+      const issue = {description: text(data.description, 'Issue', 700), status: 'owner_review',
+        reportedBy:actor.id, reportedOn:today}
       if (data.barcode) issue.barcode = text(data.barcode, 'Equipment barcode', 50)
       job.equipment.push(issue)
       break

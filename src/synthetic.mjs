@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { allow, Fault, transition } from './domain.mjs'
 import { annualStore, seasonJobs } from './annual.mjs'
-import { equipmentStore } from './equipment.mjs'
+import { equipmentStore, equipmentReportChange } from './equipment.mjs'
 
 export const actors = Object.freeze({
   'demo-owner': {id: 'demo-owner', name: 'ERT Owner', role: 'owner', scopes: []},
@@ -108,6 +108,38 @@ export function syntheticStore(path, snapshot) {
       db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all().map(row => Object.values(row))])),
     close: () => db.close(),
     equipment,
+    equipmentReports(actor) {
+      if (actor.role !== 'owner') throw new Fault(403,'Owner access required')
+      const assets = new Map(equipment.list().map(asset=>[asset.id,asset]))
+      return list().flatMap(job=>(job.equipment ?? []).map((report, index)=>{
+        const asset = assets.get(report.assetId)
+        return {...report,jobId:job.id,vessel:job.vessel,crew:job.crew,year:job.year,
+          reportNumber:index+1,version:report.version ?? 0,asset:asset ? {title:asset.title,location:asset.location} : null}
+      })).sort((a,b)=>Number(a.status === 'resolved')-Number(b.status === 'resolved') ||
+        (b.reportedOn ?? '').localeCompare(a.reportedOn ?? ''))
+    },
+    reviewEquipment(actor, request, today) {
+      if (actor.role !== 'owner') throw new Fault(403,'Owner access required')
+      const {jobId,reportNumber,version,action,note,operationId} = request
+      const fingerprint = hash({kind:'equipment-review',jobId,reportNumber,version,action,note})
+      return transact(() => {
+        const row = read.get(jobId)
+        const job = row && JSON.parse(row.record)
+        const report = job?.equipment?.[reportNumber-1]
+        if (!report) throw new Fault(404,'Equipment report unavailable')
+        const receipt = db.prepare('SELECT * FROM receipts WHERE actor = ? AND operation = ?').get(actor.id,operationId)
+        if (receipt) {
+          if (receipt.fingerprint !== fingerprint) throw new Fault(409,'Operation ID already used')
+          return {jobId,reportNumber,version:receipt.version,replayed:true}
+        }
+        if ((report.version ?? 0) !== version) throw new Fault(409,'Report changed. Review the current status before retrying.')
+        const updated = equipmentReportChange(report,action,note,today,actor)
+        job.equipment[reportNumber-1] = updated
+        upsert(job)
+        db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)').run(actor.id,operationId,fingerprint,jobId,updated.version)
+        return {jobId,reportNumber,version:updated.version,replayed:false}
+      })
+    },
     command(actor, request, today, planningYear = Number(today.slice(0,4))) {
       const {jobId, action, data, version, operationId} = request
       const fingerprint = hash({jobId, action, data, version})
@@ -136,6 +168,11 @@ export function syntheticStore(path, snapshot) {
         }
         const priorStatus = job.status
         transition(job, actor, action, data, today, id => actors[id])
+        if (action === 'equipment') {
+          const report = job.equipment.at(-1)
+          const asset = report.barcode && equipment.findByBarcode(report.barcode)
+          if (asset) report.assetId = asset.id
+        }
         if (priorStatus !== 'completed' && job.status === 'completed') annual.recordCompletion(job,actor.id,today)
         delete job.rosterOnly
         upsert(job)

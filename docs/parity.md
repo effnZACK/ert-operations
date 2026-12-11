@@ -14,7 +14,7 @@ Published version 17 is the baseline. The assessment indexes 2,675 formula-value
 | scrAdminBoatSelect | Browse all schedules | Owner sees all synthetic jobs. Role and data reconciliations needed for live list. |
 | scrAdminBoatEdit | Change dates and notes, notify, return | Synthetic date update and version checks. Notes and historical edge cases open. |
 | scrInventoryHome | Barcode scan, manual match, clear, add | Synthetic barcode text search and asset creation. Camera scanning remains open. |
-| scrItem | Asset form, inspect, expire or move/history | Synthetic owner asset form and inspection shortcuts, plus instructor issue intake. Graph write parity remains open. |
+| scrItem | Asset form, inspect, expire or move/history | Synthetic owner asset form and inspection shortcuts, plus instructor issue intake and owner-only service review in practice. Instructors can see their report status. Graph writes, equipment dispatch and external repair delivery remain open. |
 | scrMove | Location move and matching history | Atomic synthetic location/history change tested with replay. SharePoint requires durable one-operation recovery across lists. |
 | scrHistory | Descending asset movement history | Synthetic descending history with date, actor, locations and notes. Confirm original SharePoint lookup and ordering. |
 

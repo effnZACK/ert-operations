@@ -1,0 +1,1 @@
+{"id":"ERT-EQUIP-001","extends":"ERT-05","requirement":"Let the owner review instructor equipment reports, look up a matching catalog asset without changing its inventory record, record service and resolution decisions with audit history, and show instructors only their report status. Verify the workflow in isolated staging before enabling production integrations."}
