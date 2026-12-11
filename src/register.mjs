@@ -115,3 +115,10 @@ assert.equal(createHash('sha256').update(reviewRequirement).digest('hex'), '3959
 const reviewRow = JSON.parse(reviewRequirement.toString())
 assert.ok(known.has(reviewRow.extends) && !known.has(reviewRow.id))
 console.log('Owner portal review refinements verified.')
+
+known.add(reviewRow.id)
+const retryRequirement = readFileSync(new URL('../docs/portal-retry-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(retryRequirement).digest('hex'), 'a6fd3a7cf2de3a306cc93127f526bd4621a081b617b4e69bc4a700b07ed01f0f')
+const retryRow = JSON.parse(retryRequirement.toString())
+assert.ok(known.has(retryRow.extends) && !known.has(retryRow.id))
+console.log('Owner-approved portal retry requirement verified.')

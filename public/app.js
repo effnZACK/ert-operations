@@ -1039,16 +1039,36 @@ async function openPortalPreview() {
   layout.className = 'portal-layout'
   layout.append(content,requestPanel)
 
-  let basket = []
-  let destination
-  let operationId
-  const basketButton = button('Request Basket',()=>showBasket())
-  function basketChanged() {
-    operationId = undefined
+  const basketKey = 'ert-practice-basket:' + (config.practiceOwner ?? 'local') + ':' + actor.id + ':' + preview.year
+  let saved
+  try { saved = JSON.parse(sessionStorage.getItem(basketKey)) } catch {}
+  let destination = preview.vessels.find(vessel=>vessel.id === saved?.destinationId)
+  const catalog = new Map((destination?.items ?? []).flatMap(item=>[item,...(item.contents ?? [])])
+    .map(item=>[item.id,item]))
+  let basket = destination && Array.isArray(saved?.lines)
+    ? saved.lines.map(line=>({...line,item:catalog.get(line.sourceId)})) : []
+  let operationId = basket.length ? saved?.operationId : undefined
+  let lastReceipt = saved?.receipt
+  let sending = false
+  const basketButton = button('Request Basket',()=>!basket.length && lastReceipt ? showReceipt() : showBasket())
+  function rememberBasket() {
     if (!basket.length) destination = undefined
-    basketButton.textContent = basket.length ? 'Request Basket (' + basket.length + ')' : 'Request Basket'
+    basketButton.textContent = basket.length ? 'Request Basket (' + basket.length + ')' :
+      lastReceipt ? 'Last Practice Receipt' : 'Request Basket'
+    sessionStorage.setItem(basketKey,JSON.stringify({destinationId:destination?.id,operationId,
+      lines:basket.map(({item,...line})=>line),receipt:lastReceipt}))
   }
+
+  function showReceipt() {
+    requestPanel.replaceChildren(node('h2','Practice Request Recorded'),
+      node('p',lastReceipt.reference+' · '+lastReceipt.destination+' · '+lastReceipt.lineCount+' lines'),
+      button('Close Request',()=>{requestPanel.hidden = true;heading.focus()}))
+    requestPanel.hidden = false
+    requestPanel.querySelector('button').focus()
+  }
+
   function showBasket(review = false) {
+    review ||= Boolean(operationId)
     const title = node('h2',review ? 'Review Request' : 'Request Basket')
     title.tabIndex = -1
     const lines = node('ul')
@@ -1064,7 +1084,7 @@ async function openPortalPreview() {
         edit.setAttribute('aria-label','Edit '+line.title)
         const remove = button('Remove',()=>{
           basket.splice(index,1)
-          basketChanged()
+          rememberBasket()
           showBasket()
         })
         remove.setAttribute('aria-label','Remove '+line.title)
@@ -1076,25 +1096,46 @@ async function openPortalPreview() {
     const actions = node('div')
     actions.className = 'actions'
     if (basket.length && review) {
-      actions.append(button('Submit Practice Request',async ()=>{
+      const submit = button(operationId ? 'Retry Practice Request' : 'Submit Practice Request',async ()=>{
         operationId ??= crypto.randomUUID()
-        const result = await get('/api/v1/portal-preview/requests',{operationId,vesselId:destination.id,
-          lines:basket.map(({sourceId,quantity,note,title})=>({sourceId,quantity,note,title}))})
-        basket = []
-        basketChanged()
-        requestPanel.replaceChildren(node('h2','Practice Request Recorded'),
-          node('p',result.reference+' · '+result.destination+' · '+result.lines.length+' lines'),
-          button('Close Request',()=>{requestPanel.hidden = true;heading.focus()}))
-        requestPanel.querySelector('button').focus()
-      },true),button('Edit Basket',()=>showBasket()))
+        rememberBasket()
+        sending = true
+        showBasket(true)
+        try {
+          const result = await get('/api/v1/portal-preview/requests',{operationId,vesselId:destination.id,
+            lines:basket.map(({sourceId,quantity,note,title})=>({sourceId,quantity,note,title}))})
+          lastReceipt = {reference:result.reference,destination:result.destination,lineCount:result.lines.length}
+          basket = []
+          operationId = undefined
+          rememberBasket()
+          say('')
+          showReceipt()
+        } catch (error) {
+          if ([404,422].includes(error.status)) {
+            operationId = undefined
+            rememberBasket()
+          }
+          sending = false
+          showBasket(true)
+          throw new Error(error.status ? error.message : 'Confirmation pending. Retry the saved request to retrieve its receipt.')
+        } finally {
+          sending = false
+        }
+      },true)
+      submit.disabled = sending
+      actions.append(submit)
+      if (!operationId) actions.append(button('Edit Basket',()=>showBasket()))
     } else if (basket.length) actions.append(button('Review Request',()=>showBasket(true),true))
     actions.append(button('Close Basket',()=>{requestPanel.hidden = true;basketButton.focus()}))
-    requestPanel.replaceChildren(title,node('p',destination ? 'Destination: '+destination.name : 'Your basket is empty.'),lines,actions)
+    requestPanel.replaceChildren(title,node('p',destination ? 'Destination: '+destination.name : 'Your basket is empty.'))
+    if (operationId) requestPanel.append(node('p','Confirmation pending. The destination and lines are locked until the server responds.'))
+    requestPanel.append(lines,actions)
     requestPanel.hidden = false
     title.focus()
   }
 
   function requestPreview(vessel,item,index) {
+    if (operationId) return showBasket(true)
     if (destination && destination.id !== vessel.id) {
       say('Finish or clear the basket for '+destination.name+' before adding items for '+vessel.name+'.')
       showBasket()
@@ -1118,7 +1159,7 @@ async function openPortalPreview() {
         unit:item?.unit ?? 'each',charge:item?.charge,note:data.note.trim()}
       if (index === undefined) basket.push(line)
       else basket[index] = line
-      basketChanged()
+      rememberBasket()
       showBasket()
     },{reset:false})
     editor.open = true
@@ -1219,6 +1260,8 @@ async function openPortalPreview() {
   panel.replaceChildren(...(picker ? [picker] : []),tabs,layout)
   showView(...views[0],false)
   showPanel('portal-panel')
+  rememberBasket()
+  if (operationId) showBasket(true)
 }
 
 async function boot() {
@@ -1245,7 +1288,7 @@ async function boot() {
       const signed = await get('/api/v1/me')
       if (signed.practiceAvailable) {
         practiceRole = role
-        config = {...config,mode:'synthetic',practice:true,archiveDelivery:false}
+        config = {...config,mode:'synthetic',practice:true,practiceOwner:signed.id,archiveDelivery:false}
       }
     }
     actor = await get('/api/v1/me')
@@ -1329,6 +1372,9 @@ $('sign-out').addEventListener('click', async () => {
     const unsent = await draftsFor(actor.id).catch(() => [])
     if (unsent.length && !confirm('Signing out will discard unsent attendance drafts on this device. Continue?')) return
     await get('/auth/logout', {})
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('ert-practice-basket:')) sessionStorage.removeItem(key)
+    }
     await Promise.allSettled([localData('readwrite', store => store.clear()),
       localData('readwrite', store => store.clear(), 'job-packs')])
     location.reload()
