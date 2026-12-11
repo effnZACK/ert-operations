@@ -1,4 +1,4 @@
-import {crewCode,crewAComplete} from './domain.mjs'
+import {crewCode,crewAComplete,applicableCrews} from './domain.mjs'
 
 const crews = ['A','B']
 const statuses = ['roster_ready','awaiting_crew_a','missing','existing','protected','duplicate','fleet_review','source_review']
@@ -9,12 +9,20 @@ export function rotationPublicationReview({vessels,jobs,issues = {}},year,today)
   let unmatchedYearRows = 0
   let unknownYearRows = 0
   let historyRows = 0
+  let historicalCrewMismatches = 0
+  let activeCrewMismatches = 0
+  const rosterFleets = new Map(vessels.map(vessel=>[vessel.vesselId,vessel.fleetId]))
   for (const job of jobs) {
     if (!Number.isInteger(job.year)) {
       unknownYearRows++
       continue
     }
     if (job.year < year) historyRows++
+    const fleet = rosterFleets.get(job.vesselId)
+    if (fleet && crewCode(job.crew) === 'B' && !applicableCrews(fleet).includes('B')) {
+      if (job.year < year) historicalCrewMismatches++
+      if (job.year === year) activeCrewMismatches++
+    }
     if (job.year !== year) continue
     const crew = crewCode(job.crew)
     if (!roster.has(job.vesselId) || !crew) {
@@ -28,7 +36,7 @@ export function rotationPublicationReview({vessels,jobs,issues = {}},year,today)
 
   const counts = Object.fromEntries(statuses.map(status=>[status,0]))
   const rows = vessels.map(({vesselId,vessel,fleetId}) => {
-    const slots = crews.map(crew => {
+    const slots = (fleetId ? applicableCrews(fleetId) : crews).map(crew => {
       const matches = bySlot.get(vesselId + ':' + crew) ?? []
       const job = matches[0]
       const crossYear = [job?.startsOn,job?.endsOn].some(date=>date && !date.startsWith(year+'-'))
@@ -48,5 +56,5 @@ export function rotationPublicationReview({vessels,jobs,issues = {}},year,today)
     'invalidSourceIds','missingBoats','missingFleetLinks','ambiguousFleetLinks',
     'orphanTracker','duplicateTracker','invalidWindows','unknownStatus'
   ].filter(key=>Number.isSafeInteger(issues[key]) && issues[key] > 0).map(key=>[key,issues[key]]))
-  return {year,vesselCount:vessels.length,historyRows,unmatchedYearRows,unknownYearRows,counts,sourceWarnings,rows}
+  return {year,vesselCount:vessels.length,historyRows,historicalCrewMismatches,activeCrewMismatches,unmatchedYearRows,unknownYearRows,counts,sourceWarnings,rows}
 }

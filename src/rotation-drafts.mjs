@@ -100,14 +100,15 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
     async read(profile) {
       return (await open(profile)).state.records
     },
-    async save(profile,vesselId,version,input) {
-      const windows = draftWindows(input)
+    async save(profile,vesselId,version,input,{preserveB = false} = {}) {
+      const proposed = draftWindows(input)
       if (!vesselIdPattern.test(vesselId ?? '') || !Number.isSafeInteger(version) || version < 0 ||
           version >= Number.MAX_SAFE_INTEGER) throw new Fault(422,'Invalid vessel or draft revision')
       for (let attempt = 0; attempt < 4; attempt++) {
         const {state,etag} = await open(profile)
         const index = state.records.findIndex(row=>row.vesselId === vesselId)
         const prior = state.records[index]
+        const windows = preserveB ? {...proposed,B:prior?.windows?.B ?? null} : proposed
         const priorVersion = prior?.version ?? 0
         const unchanged = JSON.stringify(prior?.windows ?? {A:null,B:null}) === JSON.stringify(windows)
         if (unchanged && (priorVersion === version || priorVersion === version + 1)) {

@@ -5,14 +5,16 @@ export function annualPdf(archive) {
   const lines = [
     'ERT annual training archive | ' + archive.year,
     'Synthetic staging record',
+    ...(archive.progress ? ['Completed vessels: ' + archive.progress.completedVessels + ' / ' + archive.progress.vessels,
+      'Completed crews: ' + archive.progress.completedCrews + ' / ' + archive.progress.requiredCrews] : []),
     '', 'Schedule revisions',
     ...archive.events.map(event => [
       event.record.vessel, 'Crew ' + event.cohort, 'rev. ' + event.revision, event.recorded_on,
-      event.record.status, event.record.startsOn ?? 'unconfirmed', event.record.endsOn ?? ''
+      event.record.status, event.reviewRequired ? 'Review: Crew not applicable' : '', event.record.startsOn ?? 'unconfirmed', event.record.endsOn ?? ''
     ].join(' | ')),
     '', 'Structured training completions',
     ...archive.completions.flatMap(entry => [
-      [entry.vessel, entry.crew, entry.completedOn, entry.jobId, 'rev. ' + entry.version].join(' | '),
+      [entry.vessel, entry.crew, entry.completedOn, entry.jobId, 'rev. ' + entry.version, entry.reviewRequired ? 'Review: Crew not applicable' : ''].join(' | '),
       ...entry.attendance.map(row => '  ' + row.sessionDate + ' | ' + row.className + ' | Session ' +
         (row.slot ?? 1) + ' | ' + row.attendees + ' attendees')
     ])

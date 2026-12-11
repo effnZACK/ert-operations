@@ -18,6 +18,15 @@ export function crewCode(crew) {
   return /^(?:crew )?([ab])(?: crew)?$/i.exec(String(crew ?? '').trim())?.[1].toUpperCase()
 }
 
+export function applicableCrews(fleetId) {
+  const fleet = typeof fleetId === 'string' ? fleetId.trim().toUpperCase() : ''
+  return fleet && !['ASC','DEMO-SOUTH'].includes(fleet) ? ['A','B'] : ['A']
+}
+
+export function applicableJob(job) {
+  return crewCode(job.crew) !== 'B' || applicableCrews(job.fleetId).includes('B')
+}
+
 export function crewAComplete(vessel,year,jobs,today = year + '-12-31') {
   if (!Number.isInteger(year) || !vessel.fleetId) return false
   const matches = jobs.filter(job => job.vesselId === vessel.vesselId && job.year === year && crewCode(job.crew) === 'A')
@@ -34,6 +43,7 @@ export function inWindow(job, today) {
 }
 
 export function visible(actor, job, today, jobs = []) {
+  if (!applicableJob(job)) return false
   if (actor.role === 'owner') return true
   if (!actor.scopes.some(scope => scope.fleetId === job.fleetId && scope.vesselId === job.vesselId)) return false
   if (actor.role === 'customer') return job.customerId === actor.customerId && job.released === true

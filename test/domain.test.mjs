@@ -35,6 +35,52 @@ test('retiring expenses keeps stored history and receipts across unrelated write
   } finally {store.close()}
 })
 
+test('ASC keeps legacy Crew B in the flagged archive, and GRN requires both crews', async () => {
+  const {seasonSchedule,trainingProgress} = await import('../src/annual.mjs')
+  const asc = {vesselId:'vessel-3',vessel:'Lake Meridian',fleetId:'demo-south'}
+  const grn = {vesselId:'vessel-1',vessel:'Northstar',fleetId:'demo-north'}
+  const year = 2027
+  const today = '2027-02-01'
+  const done = (vessel,crew,id)=>({...vessel,id,year,crew,status:'completed',completedOn:today,
+    startsOn:null,endsOn:null,version:2,attendance:[],equipment:[],documents:[],
+    instructorId:actors['demo-other'].id})
+  const records = [done(asc,'A Crew','asc-a'),done(asc,'B Crew','asc-b'),done(grn,'A Crew','grn-a')]
+  assert.deepEqual(trainingProgress([asc,grn],records,year,today),
+    {year,vessels:2,completedVessels:1,requiredCrews:3,completedCrews:2})
+  assert.equal(trainingProgress([asc,grn],[...records,done(grn,'B Crew','grn-b')],year,today).completedVessels,2)
+  assert.equal(trainingProgress([asc,grn],records,2028,'2028-02-01').completedCrews,0)
+  assert.deepEqual(seasonSchedule([asc],records,owner,year,today,true).map(row=>row.cohort),['A'])
+  assert.equal(visible(actors['demo-other'],records[1],today,records),false)
+  const seed = syntheticStore(':memory:')
+  const snapshot = seed.snapshot()
+  seed.close()
+  snapshot.jobs.push(...records.map(row=>[row.id,JSON.stringify(row)]))
+  const store = syntheticStore(':memory:',snapshot)
+  try {
+    assert.throws(()=>store.command(actors['demo-other'],command('complete',{confirmed:true},2,'asc-b'),today),{status:404})
+    assert.throws(()=>store.annual.suggestion(actors['demo-other'],asc.vesselId,year,today),{status:404})
+    assert.throws(()=>store.annual.command(owner,{year,vesselId:asc.vesselId,cohort:'B',
+      action:'assign',version:0,operationId:randomUUID(),data:{instructorId:actors['demo-other'].id}},today),{status:404})
+    // Completion history is written by the legacy job writer, then restored with the existing snapshot tables.
+    store.annual.recordCompletion(records[1],actors['demo-other'].id,today)
+    const archived = store.annual.archive(year).completions.find(row=>row.jobId === 'asc-b')
+    assert.equal(archived.reviewRequired,true)
+    assert.equal(store.list().find(row=>row.id === 'asc-b').status,'completed')
+  } finally {store.close()}
+})
+
+test('Coming Soon uses a seven-day calendar window and keeps locked Crew B hidden', async () => {
+  const {seasonSchedule} = await import('../src/annual.mjs')
+  const vessel = {vesselId:'vessel-1',vessel:'Northstar',fleetId:'demo-north'}
+  const date = '2027-01-03'
+  const job = {...vessel,year:2027,crew:'A Crew',status:'assigned',instructorId:instructor.id,endsOn:'2027-01-12'}
+  const board = startsOn=>seasonSchedule([vessel],[{...job,startsOn},
+    {...job,startsOn:'2027-01-07',crew:'B Crew'}],instructor,2027,date,true)
+  assert.equal(board('2027-01-10')[0].comingSoon,true)
+  assert.equal(board('2027-01-11')[0].comingSoon,false)
+  assert.deepEqual(board('2027-01-10').map(row=>row.cohort),['A'])
+})
+
 test('rotation windows include both ends and preserve undated annual jobs', () => {
   assert.equal(inWindow({startsOn: date, endsOn: date}, date), true)
   assert.equal(inWindow({startsOn: date, endsOn: null}, date), false)

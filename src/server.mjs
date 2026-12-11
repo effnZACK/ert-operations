@@ -3,13 +3,13 @@ import {readFile} from 'node:fs/promises'
 import {createHash, timingSafeEqual} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {actors, syntheticStore, syntheticRoster} from './synthetic.mjs'
-import {Fault, publicJob, visible, crewAComplete} from './domain.mjs'
+import {Fault, publicJob, visible, crewAComplete, applicableCrews, applicableJob} from './domain.mjs'
 import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
 import {categories, locations} from './equipment.mjs'
 import {createArchiveDelivery} from './archive-delivery.mjs'
 import {annualPdf} from './archive.mjs'
-import {crewCode,seasonJobs,rotationFollowUps,seasonSchedule,yearProjection} from './annual.mjs'
+import {crewCode,seasonJobs,rotationFollowUps,seasonSchedule,yearProjection,trainingProgress} from './annual.mjs'
 import {createSharePointReader, workloadToken} from './sharepoint.mjs'
 
 import {createRotationDraftStore} from './rotation-drafts.mjs'
@@ -175,13 +175,14 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         if (!key || !sameSecret(createHash('sha256').update(key).digest('hex'), ownerIntegrationDigest)) {
           throw new Fault(401, 'Integration authentication required')
         }
-        const {jobs, issues} = await snapshot()
+        const {jobs:allJobs, issues, vessels} = await snapshot()
+        const jobs = allJobs.filter(applicableJob)
         return send(res, 200, {
           schemaVersion: 1, source: mode, available: jobs.filter(job => job.status === 'available').length,
           assigned: jobs.filter(job => job.status === 'assigned').length,
           inProgress: jobs.filter(job => job.status === 'in_progress').length,
           completed: jobs.filter(job => job.status === 'completed').length,
-          dataQuality: issues
+          dataQuality: issues, annualTraining:trainingProgress(vessels,jobs,scheduleYear,today)
         })
       }
       const signed = active(sessions, cookie.token)?.actor
@@ -244,14 +245,18 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         if (!rotationDrafts) throw new Fault(404,'Shared drafts are disabled')
         if (req.method !== 'GET' && req.method !== 'POST') throw new Fault(404,'Operation unavailable')
         const {vessels = []} = await snapshot()
-        const roster = new Set(vessels.map(row=>row.vesselId))
+        const roster = new Map(vessels.map(row=>[row.vesselId,row]))
+        const showDraft = row => applicableCrews(roster.get(row.vesselId).fleetId).includes('B') ? row :
+          {...row,windows:{...row.windows,B:null}}
         if (req.method === 'GET') {
-          return send(res,200,(await rotationDrafts.read(actor.planningProfile)).filter(row=>roster.has(row.vesselId)))
+          return send(res,200,(await rotationDrafts.read(actor.planningProfile)).filter(row=>roster.has(row.vesselId)).map(showDraft))
         }
         const input = await body(req)
         if (input.year !== scheduleYear) throw new Fault(422,'Drafts are limited to the 2027 planning year')
         if (!roster.has(input.vesselId)) throw new Fault(404,'Vessel unavailable')
-        return send(res,200,await rotationDrafts.save(actor.planningProfile,input.vesselId,input.version,input.windows))
+        const preserveB = !applicableCrews(roster.get(input.vesselId).fleetId).includes('B')
+        if (preserveB && input.windows?.B != null) throw new Fault(422,'Crew B does not apply to this vessel')
+        return send(res,200,showDraft(await rotationDrafts.save(actor.planningProfile,input.vesselId,input.version,input.windows,{preserveB})))
       }
       if (path === '/api/v1/owner/scheduling/archive-delivery') {
         if (!db || actor.role !== 'owner') throw new Fault(403,'Owner archive access required')
@@ -275,13 +280,14 @@ export function createServer({mode, origin, demoKey, local = false, database = '
             if (format) throw new Fault(403,'Archive export is available in synthetic staging')
             const {vessels = [],jobs,issues} = await snapshot()
             const activeYear = scheduleYear
-            const cycles = yearProjection(jobs.filter(job => job.year === year),today).map(job => ({
+            const cycles = yearProjection(jobs.filter(job => job.year === year && applicableJob(job)),today).map(job => ({
               vesselId:job.vesselId,cohort:crewCode(job.crew),
               status:job.status === 'completed' ? 'completed' : 'tentative', startsOn:job.startsOn,endsOn:job.endsOn,
               flags:job.status === 'completed' ? [] : [...new Set([...job.flags,'unconfirmed'])]
             }))
             return send(res,200,{year,activeYear,writable:false,vessels:vessels.map(vessel=>
-              ({...vessel,crewBLocked:!crewAComplete(vessel,year,jobs,today)})),cycles,
+              ({...vessel,applicableCrews:applicableCrews(vessel.fleetId),crewBLocked:!crewAComplete(vessel,year,jobs,today)})),cycles,
+              progress:trainingProgress(vessels,jobs,year,today),
               planningProfile:year === activeYear ? actor.planningProfile : undefined,
               sharedDrafts:Boolean(year === activeYear && rotationDrafts && actor.planningProfile),
               publicationReview:year === activeYear ? rotationPublicationReview({vessels,jobs,issues},year,today) : undefined,

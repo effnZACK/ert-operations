@@ -92,3 +92,13 @@ const scopeRow = JSON.parse(scopeCorrection.toString())
 assert.ok(known.has(scopeRow.extends) && !known.has(scopeRow.id))
 assert.deepEqual(scopeRow.supersedes,[expenseRow.id])
 console.log('Owner scope correction and retired requirement history verified.')
+
+const portalRequirements = readFileSync(new URL('../docs/portal-owner-requirements.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(portalRequirements).digest('hex'), 'a93ccd629beaf0a1589d2fce6d3896f1c7aba00a547c9d3aedc82710272cbdfe')
+const portalRows = portalRequirements.toString().trim().split('\n').map(row=>JSON.parse(row))
+assert.equal(portalRows.length,2)
+for (const row of portalRows) {
+  assert.ok(known.has(row.extends) && !known.has(row.id))
+  known.add(row.id)
+}
+console.log('Owner portal scheduling requirements verified.')

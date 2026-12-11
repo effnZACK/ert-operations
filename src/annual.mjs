@@ -1,4 +1,4 @@
-import {Fault,visible,crewCode,crewAComplete} from './domain.mjs'
+import {Fault,visible,crewCode,crewAComplete,applicableCrews,applicableJob} from './domain.mjs'
 
 export {crewCode}
 
@@ -51,7 +51,7 @@ export function seasonSchedule(vessels, jobs, actor, year, today, synthetic, cyc
     if (!owner && (!instructor || !actor.scopes.some(scope =>
       scope.vesselId === vessel.vesselId && scope.fleetId === vessel.fleetId))) return []
     const crewBReady = crewAComplete(vessel,year,jobs,today)
-    return [...cohorts].flatMap(cohort => {
+    return applicableCrews(vessel.fleetId).flatMap(cohort => {
       const locked = cohort === 'B' && !crewBReady
       if (locked && !owner) return []
       const matches = rows.filter(job => job.vesselId === vessel.vesselId && crewCode(job.crew) === cohort)
@@ -76,9 +76,12 @@ export function seasonSchedule(vessels, jobs, actor, year, today, synthetic, cyc
         job.instructorId === actor.id && ['assigned','in_progress'].includes(job.status)
       const startsOn = canViewDates ? job?.startsOn ?? null : null
       const endsOn = canViewDates ? job?.endsOn ?? null : null
-      const windowStatus = locked ? 'locked' : availableUndated && inWindow ? 'available' :
+      const nextWeek = new Date(Date.parse(today)+7*86400000).toISOString().slice(0,10)
+      const comingSoon = Boolean(!locked && dated && startsOn > today && startsOn <= nextWeek &&
+        ['assigned','available'].includes(job.status) && (allowed || rosterAvailable))
+      const windowStatus = comingSoon ? 'future' : locked ? 'locked' : availableUndated && inWindow ? 'available' :
         !dated || job.status === 'needs_review' || today < startsOn || today > endsOn ? 'unavailable' : 'available'
-      return [{...vessel,cohort,startsOn,endsOn,windowStatus,jobId:allowed ? job.id : null,availability,locked,
+      return [{...vessel,cohort,startsOn,endsOn,windowStatus,jobId:allowed ? job.id : null,availability,locked,comingSoon,
         proposalPending:Boolean(!locked && synthetic && owner && cycle?.suggestion),
         trainingStatus:allowed ? (job.markedPending ? 'pending' : job.status) : null,
         canSuggest,canRecordDates,cycleVersion:canRecordDates ? cycle?.version ?? 0 : undefined,canClaim:Boolean(allowed && job.claimable && !job.instructorId && inWindow && !locked && year === Number(today.slice(0,4)))}]
@@ -93,6 +96,24 @@ function assignedForSuggestion(actor, vessel, year, jobs) {
       crewCode(job.crew) && job.annualCycle && job.instructorId === actor.id)
 }
 
+export function trainingProgress(vessels,jobs,year,today = year + '-12-31') {
+  const progress = {year,vessels:0,completedVessels:0,requiredCrews:0,completedCrews:0}
+  for (const vessel of vessels.filter(row=>row.fleetId)) {
+    const crews = applicableCrews(vessel.fleetId)
+    const completed = crews.filter(crew=>{
+      const records = jobs.filter(row=>row.vesselId === vessel.vesselId && row.fleetId === vessel.fleetId &&
+        row.year === year && crewCode(row.crew) === crew)
+      return records.length === 1 && records[0].status === 'completed' &&
+        sameYear(records[0].completedOn,year) && records[0].completedOn <= today
+    }).length
+    progress.vessels++
+    progress.requiredCrews += crews.length
+    progress.completedCrews += completed
+    if (completed === crews.length) progress.completedVessels++
+  }
+  return progress
+}
+
 export function rotationFollowUps(vessels, jobs, cycles, today, year = Number(today.slice(0,4))) {
   const roster = new Map()
   for (const job of jobs) {
@@ -103,7 +124,7 @@ export function rotationFollowUps(vessels, jobs, cycles, today, year = Number(to
   }
   const reviewed = new Map(cycles.filter(cycle => cycle.year === year)
     .map(cycle => [cycle.vesselId + ':' + cycle.cohort, cycle]))
-  return vessels.flatMap(vessel => [...cohorts].flatMap(cohort => {
+  return vessels.flatMap(vessel => applicableCrews(vessel.fleetId).flatMap(cohort => {
     const key = vessel.vesselId + ':' + cohort
     const cycle = reviewed.get(key)
     const matches = roster.get(key) ?? []
@@ -185,17 +206,17 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
 
   return {
     view(year, today, planningYear = Number(today.slice(0,4))) {
-      const cycles = list(year)
+      const cycles = list(year).filter(row=>applicableCrews(row.fleetId).includes(row.cohort))
       const aByVessel = new Map(cycles.filter(row => row.cohort === 'A').map(row => [row.vesselId, row]))
       const allJobs = jobs()
-      const vessels = vesselRows().map(vessel => ({...vessel, crewBLocked:!crewAComplete(vessel,year,allJobs,today), instructors:findActor().filter(actor =>
+      const vessels = vesselRows().map(vessel => ({...vessel, applicableCrews:applicableCrews(vessel.fleetId),crewBLocked:!crewAComplete(vessel,year,allJobs,today), instructors:findActor().filter(actor =>
         actor.role === 'instructor' && actor.scopes.some(scope =>
           scope.fleetId === vessel.fleetId && scope.vesselId === vessel.vesselId
         )).map(({id,name}) => ({id,name}))}))
-      const training = jobs().filter(job => job.year === year && job.status === 'completed')
+      const training = jobs().filter(job => job.year === year && job.status === 'completed' && applicableJob(job))
         .map(({id,vesselId,crew,completedOn}) => ({id,vesselId,crew,completedOn}))
       const activeYear = planningYear
-      return {year, activeYear, writable:true, vessels, training,
+      return {year, activeYear, writable:true, vessels, training, progress:trainingProgress(vessels,allJobs,year,today),
         followUps:year === activeYear ? rotationFollowUps(vessels,jobs(),cycles,today,year) : [], cycles:cycles.map(row => {
         const a = row.cohort === 'B' ? aByVessel.get(row.vesselId) : null
         return {...row, locked:row.cohort === 'B' && !crewAComplete(row,year,allJobs,today),flags:cycleFlags(row,today),
@@ -204,12 +225,15 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
       })}
     },
     archive(year) {
-      return {year, cycles:list(year), events:eventRows(year), completions:completionRows(year)}
+      const cycles = list(year).map(row=>applicableCrews(row.fleetId).includes(row.cohort) ? row : {...row,reviewRequired:true})
+      const events = eventRows(year).map(row=>applicableCrews(row.record.fleetId).includes(row.cohort) ? row : {...row,reviewRequired:true})
+      const completions = completionRows(year).map(row=>applicableJob(row) ? row : {...row,reviewRequired:true})
+      return {year,cycles,events,completions,progress:trainingProgress(vesselRows(),jobs(),year)}
     },
     notices(actor,today) {
       return db.prepare('SELECT record FROM annual_notices WHERE recipient = ? ORDER BY rowid DESC LIMIT 100').all(actor.id).map(parse)
         .filter(notice => actor.scopes.some(scope => scope.vesselId === notice.vesselId && scope.fleetId === notice.fleetId) &&
-          (notice.cohort !== 'B' || crewAComplete(notice,notice.year,jobs(),today)))
+          (notice.cohort !== 'B' || applicableCrews(notice.fleetId).includes('B') && crewAComplete(notice,notice.year,jobs(),today)))
     },
     hasCompletion(jobId) {
       return Boolean(db.prepare('SELECT 1 FROM completion_history WHERE job = ? LIMIT 1').get(jobId))
@@ -226,7 +250,7 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
     suggestion(actor, vesselId, year, today) {
       const vessel = vesselRows().find(row => row.vesselId === vesselId)
       const row = parse(findCycle.get(vesselId,year,'B'))
-      if (!vessel || !assignedForSuggestion(actor,vessel,year,jobs()) || !crewAComplete(vessel,year,jobs(),today)) {
+      if (!vessel || !applicableCrews(vessel.fleetId).includes('B') || !assignedForSuggestion(actor,vessel,year,jobs()) || !crewAComplete(vessel,year,jobs(),today)) {
         throw new Fault(404,'Crew B suggestion unavailable')
       }
       const suggestion = row?.suggestion
@@ -245,7 +269,7 @@ export function annualStore(db, transact, hash, jobs, findActor, upsertJob) {
       const fingerprint = hash({vesselId,year,cohort,action,version,data})
       return transact(() => {
         const vessel = vesselRows().find(row => row.vesselId === vesselId)
-        if (!vessel || (proposing && (!assignedForSuggestion(actor,vessel,year,jobs()) || !crewAComplete(vessel,year,jobs(),today)))) {
+        if (!vessel || !applicableCrews(vessel.fleetId).includes(cohort) || (proposing && (!assignedForSuggestion(actor,vessel,year,jobs()) || !crewAComplete(vessel,year,jobs(),today)))) {
           throw new Fault(404,'Vessel unavailable')
         }
         if (recordingA) {

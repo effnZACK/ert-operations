@@ -48,3 +48,9 @@ The fleet and vessel roster supplies season-opening Crew A eligibility. An eligi
 Crew B remains hidden from instructor views and endpoints until verified Crew A completion for that vessel, fleet and training year. The owner can prepare dates while Crew B is locked. An eligible assigned instructor can suggest Crew B dates after Crew A is complete, subject to owner approval. Offline practice downloads cover Crew A. The application refreshes eligibility before restoring Crew B after a reconnect.
 
 The signed owner practice workspace uses January 1 of the planning year when testing before that year begins. Microsoft SharePoint mode continues to use the real Central Time calendar.
+
+## Fleet applicability and Coming Soon
+
+The existing Fleet Assignments roster supplies the verified fleet. ASC uses Crew A only. GRN uses Crew A and Crew B, with the existing same-vessel, same-season Crew A prerequisite for instructor Crew B access. The synthetic north and south fleets exercise the GRN and ASC rules respectively. Existing out-of-policy Crew B history stays in the archive with a review flag and stays out of current training totals. Progress counts use the linked roster and matching-year completion records. Older SharePoint rows are reviewed against the available fleet mapping without rewriting their source.
+
+Instructors start in Available Today. Coming Soon includes eligible, valid current planning-year windows opening within the next seven Central calendar days. A date in Coming Soon never enables an early claim. Pending and In Progress provides a dedicated view of assigned work.

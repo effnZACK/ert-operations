@@ -37,8 +37,9 @@ try {
   assert.equal((await call(summaryPath,{cookie:owner})).status,401)
   assert.equal((await call(summaryPath,{bearer:'incorrect'})).status,401)
   const shared = await (await call(summaryPath,{bearer:bridgeKey})).json()
-  assert.deepEqual(Object.keys(shared).sort(),['assigned','available','completed','dataQuality','inProgress','schemaVersion','source'])
+  assert.deepEqual(Object.keys(shared).sort(),['annualTraining','assigned','available','completed','dataQuality','inProgress','schemaVersion','source'])
   assert.equal(shared.inProgress,1)
+  assert.equal(shared.annualTraining.requiredCrews,5)
   assert.equal((await call('/api/v1/jobs',{bearer:bridgeKey})).status,401)
   assert.equal((await call(summaryPath,{bearer:bridgeKey,data:{}})).status,404)
   const schedule = '/api/v1/owner/scheduling'
@@ -275,6 +276,10 @@ try {
     .find(row=>row.vesselId === 'vessel-1' && row.cohort === cohort)
   assert.equal((await (await call(schedule,owner)).json()).year,2027)
   assert.equal((await board('A')).availability,'available')
+  const ascCommand = {...plan('B','confirm_dates',0,{startsOn:'2027-01-10',endsOn:'2027-01-11'}),vesselId:'vessel-3'}
+  assert.equal((await call(schedule,owner,ascCommand)).status,404)
+  const ownerBoard = await (await call('/api/v1/scheduling/season',owner)).json()
+  assert.deepEqual(ownerBoard.filter(row=>row.vesselId === 'vessel-3').map(row=>row.cohort),['A'])
   assert.equal(await board('B'),undefined)
   assert.equal((await board('B',owner)).locked,true)
   assert.equal(await board('A',outside),undefined)

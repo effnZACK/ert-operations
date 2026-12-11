@@ -11,3 +11,5 @@ Schema version 1 has fields for source mode, available, assigned, inProgress and
 The shared backend provides an owner-session scheduling API in synthetic staging. Command Center can use the same service when signed owner delegation and shared persistence are verified. The aggregate summary credential cannot read scheduling, download archives, or issue commands. See [annual scheduling](annual-scheduling.md) for the current contract and acceptance gates.
 
 The staging navigation destination is `https://ert-operations-staging.onrender.com/?view=annual-scheduling`. ERT keeps the requested view through its sign-in flow and opens it for the owner role. The Command Center link carries no credential. No production service or route uses this staging destination.
+
+The existing summary also returns `annualTraining` with the selected year, vessel count, completed vessels, required crews and completed crews. The shared ERT policy counts Crew A only for ASC and both crews for GRN. This field is additive and includes no record identifiers.

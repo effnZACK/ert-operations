@@ -127,6 +127,11 @@ try {
   await geometry(owner)
   await capture(owner,'03b-equipment-desktop')
   await owner.getByRole('button',{name:'Vessel Jobs',exact:true}).click()
+  const asc = owner.locator('.vessel-row').filter({has:owner.getByRole('heading',{name:'Lake Meridian'})})
+  await asc.getByText('Crew A',{exact:true}).waitFor()
+  assert.equal(await asc.getByText('Crew B',{exact:true}).count(),0)
+  await capture(owner,'10-owner-fleet-crew-schedule-desktop')
+
 
   const instructor = await browser.newContext({viewport:{width:390,height:844},hasTouch:true})
   const phone = await instructor.newPage()
@@ -134,7 +139,20 @@ try {
   await phone.evaluate(() => navigator.serviceWorker.ready.then(() => true))
   await phone.getByRole('button',{name:'Open synthetic workspace'}).click()
   const boat = phone.locator('.vessel-row').filter({has:phone.getByRole('heading',{name:'Northstar'})})
+  const view = phone.locator('#job-filter')
+  await phone.locator('#workspace').waitFor()
+  assert.equal(await view.inputValue(),'available')
+  await view.selectOption('season')
   await boat.getByText('Unavailable',{exact:true}).waitFor()
+  now = '2027-01-03T18:00:00Z'
+  await phone.reload()
+  await phone.locator('#workspace').waitFor()
+  await view.selectOption('soon')
+  await boat.getByText('Coming Soon',{exact:true}).waitFor()
+  assert.equal(await boat.getByText('Crew B',{exact:true}).count(),0)
+  await geometry(phone)
+  await capture(phone,'09-instructor-coming-soon-mobile')
+  await view.selectOption('season')
   assert.equal(await boat.getByText('Crew B',{exact:true}).count(),0)
   now = '2027-01-10T18:00:00Z'
   await phone.reload()
