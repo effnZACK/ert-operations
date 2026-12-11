@@ -15,6 +15,26 @@ const owner = actors['demo-owner']
 const command = (action, data = {}, version = 1, jobId = 'job-101') =>
   ({jobId, action, data, version, operationId: randomUUID()})
 
+test('retiring expenses keeps stored history and receipts across unrelated writes', () => {
+  const seed = syntheticStore(':memory:')
+  const snapshot = seed.snapshot()
+  seed.close()
+  const savedJob = snapshot.jobs.find(([id])=>id === 'job-101')
+  const legacyReport = {date,cents:621,description:'Legacy practice row',status:'approved',
+    submittedBy:instructor.id,decisions:[{status:'approved',on:date,by:owner.id,note:'Fixture'}]}
+  const legacyReceipt = [owner.id,randomUUID(),'legacy-fixture-fingerprint','job-101',1]
+  savedJob[1] = JSON.stringify({...JSON.parse(savedJob[1]),expenses:[legacyReport]})
+  snapshot.receipts.push(legacyReceipt)
+  const store = syntheticStore(':memory:',snapshot)
+  try {
+    assert.throws(()=>store.command(instructor,command('expense',legacyReport),date),{status:403})
+    store.command(instructor,command('start'),date)
+    const next = store.snapshot()
+    assert.deepEqual(JSON.parse(next.jobs.find(([id])=>id === 'job-101')[1]).expenses,[legacyReport])
+    assert.deepEqual(next.receipts[0],legacyReceipt)
+  } finally {store.close()}
+})
+
 test('rotation windows include both ends and preserve undated annual jobs', () => {
   assert.equal(inWindow({startsOn: date, endsOn: date}, date), true)
   assert.equal(inWindow({startsOn: date, endsOn: null}, date), false)

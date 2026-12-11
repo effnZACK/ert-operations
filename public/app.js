@@ -268,51 +268,19 @@ async function renderDrafts() {
   $('detail').append(section)
 }
 
-const expenseStatuses = {owner_review:'Needs Review',approved:'Approved for Reimbursement',declined:'Declined'}
-const currency = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
-
-function reviewForm(report, options, title, noteLabel, path, refreshView, confirmation) {
+function serviceDecisionForm(report, options) {
   const action = choice('Decision',options)
   action.lastChild.name = 'action'
   let pending
-  return form(title,[action,field(noteLabel,'textarea','note',{required:true,maxLength:700})],async ({action,note})=>{
+  return form('Record Service Decision',[action,field('Service note','textarea','note',{required:true,maxLength:700})],async ({action,note})=>{
     if (!pending || pending.action !== action || pending.note !== note) {
       pending = {jobId:report.jobId,reportNumber:report.reportNumber,version:report.version,
         operationId:crypto.randomUUID(),action,note}
     }
-    await get(path,pending)
-    await refreshView()
-    say(confirmation)
+    await get('/api/v1/owner/equipment-reports',pending)
+    await equipmentInventory()
+    say('Service decision saved.')
   })
-}
-
-async function expenseReview() {
-  const path = '/api/v1/owner/expenses'
-  const reports = await get(path)
-  const renderReport = report => {
-    const card = node('details')
-    card.append(node('summary',report.vessel + ' · ' + currency.format(report.cents / 100) + ' · ' + expenseStatuses[report.status]),
-      node('p',report.description),node('p',[report.crew,report.date,report.instructor ?? 'Submitter not recorded'].join(' · ')))
-    if (report.status === 'owner_review') {
-      card.append(reviewForm(report,[{id:'approve',name:'Approve for Reimbursement'},{id:'decline',name:'Decline Expense'}],
-        'Record Expense Decision','Decision note',path,expenseReview,'Expense decision saved.'))
-    } else {
-      const latest = report.decisions?.at(-1)
-      if (latest) card.append(node('p',latest.on + ' · ' + latest.note))
-    }
-    return card
-  }
-  const waiting = reports.filter(report=>report.status === 'owner_review')
-  const closed = reports.filter(report=>report.status !== 'owner_review')
-  const panel = $('expenses-panel')
-  panel.replaceChildren(node('h2','Expense Review'),...waiting.map(renderReport))
-  if (!waiting.length) panel.append(node('p','No expenses need review.'))
-  if (closed.length) {
-    const history = node('details')
-    history.append(node('summary','Reviewed Expenses (' + closed.length + ')'),...closed.map(renderReport))
-    panel.append(history)
-  }
-  showPanel('expenses-panel')
 }
 
 const reportStatuses = {owner_review:'Needs Review',in_service:'Service In Progress',resolved:'Resolved'}
@@ -335,8 +303,7 @@ function equipmentReports(reports) {
     if (report.status !== 'resolved') {
       const options = [{id:'resolve',name:'Resolve Report'}]
       if (report.status === 'owner_review') options.unshift({id:'begin',name:'Start Service'})
-      card.append(reviewForm(report,options,'Record Service Decision','Service note',
-        '/api/v1/owner/equipment-reports',equipmentInventory,'Service decision saved.'))
+      card.append(serviceDecisionForm(report,options))
     }
     return card
   }
@@ -417,7 +384,7 @@ const scheduleFlags = {unconfirmed:'Dates unconfirmed', outdated:'Outdated rotat
 const cycleNames = {tentative:'Tentative', confirmed:'Confirmed', revised:'Revised', completed:'Completed'}
 
 function showPanel(id) {
-  for (const panel of ['job-workspace','equipment-panel','expenses-panel','annual-panel']) $(panel).hidden = panel !== id
+  for (const panel of ['job-workspace','equipment-panel','annual-panel']) $(panel).hidden = panel !== id
 }
 
 function choice(title, options, value) {
@@ -762,7 +729,7 @@ async function show(job, slot) {
   }
   if (actor.role === 'owner') {
     const queue = await get('/api/v1/owner/queue')
-    region.append(node('p', queue.open + ' open jobs · ' + queue.equipment + ' equipment reports · ' + queue.expenses + ' expenses'))
+    region.append(node('p', queue.open + ' open jobs · ' + queue.equipment + ' equipment reports'))
     if (!job.annualCycle && ['assigned','available'].includes(job.status)) {
       const names = {'Morgan Reed': 'demo-instructor', 'Alex Scott': 'demo-other'}
       region.append(form('Assign instructor', [select('Instructor', 'instructor', Object.keys(names))],
@@ -806,11 +773,6 @@ async function show(job, slot) {
       region.append(form('Report equipment issue', [field('Equipment barcode if available','input','barcode',{maxLength:50}),
         field('Issue', 'textarea', 'description', {required:true,maxLength:700})],
         data => command(job, 'equipment', data)))
-      region.append(form('Submit expense for review', [
-        field('Date', 'input', 'date', {type:'date', required:true, value:actor.trainingToday ?? today()}),
-        field('Amount in dollars', 'input', 'amount', {type:'number', step:.01, min:.01, max:10000, required:true}),
-        field('Purpose', 'input', 'description', {required:true,maxLength:300})],
-      data => command(job, 'expense', {...data, cents:Math.round(Number(data.amount) * 100)})))
     }
   }
   if (job.status === 'completed' && !config.practice) {
@@ -828,11 +790,10 @@ async function show(job, slot) {
         for (const row of detail.attendance) rows.append(node('li', row.className + ' · ' + row.sessionDate + ' · Session ' + (row.slot ?? 1) + ' · ' + row.attendees + ' recorded'))
         region.append(node('h3', 'Recorded attendance'), rows)
       }
-      for (const group of ['equipment','expenses','documents']) {
+      for (const group of ['equipment','documents']) {
         if (!detail[group].length) continue
         const rows = node('ul')
-        for (const row of detail[group]) rows.append(node('li', group === 'expenses' ? row.description + ' · ' + currency.format(row.cents / 100) + ' · ' + expenseStatuses[row.status] :
-          (row.description ?? row.title) + ' · ' + (group === 'equipment' ? reportStatuses[row.status] : row.status.replaceAll('_', ' '))))
+        for (const row of detail[group]) rows.append(node('li', (row.description ?? row.title) + ' · ' + (group === 'equipment' ? reportStatuses[row.status] : row.status.replaceAll('_', ' '))))
         region.append(node('h3', group[0].toUpperCase() + group.slice(1)), rows)
       }
     } catch (error) { if (error.status) say(error.message) }
@@ -1033,7 +994,6 @@ async function boot() {
     practiceControls.append(button('Open Scheduling Practice',()=>{location.href = '/?practice=1'}))
   }
   $('equipment-tab').hidden = config.mode !== 'synthetic'
-  $('expenses-tab').hidden = config.mode !== 'synthetic'
   await localData('readwrite', store => {
     const found = store.get(packKey)
     found.onsuccess = () => {
@@ -1086,7 +1046,6 @@ $('job-filter').addEventListener('change', () => renderJobs().catch(error => say
 $('fleet-filter').addEventListener('change', () => renderJobs().catch(error => say(error.message)))
 $('vessel-search').addEventListener('input', () => renderJobs().catch(error => say(error.message)))
 $('annual-tab').addEventListener('click', () => annualSchedule().catch(error => say(error.message)))
-$('expenses-tab').addEventListener('click', () => { say(''); expenseReview().catch(error => say(error.message)) })
 $('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))
 addEventListener('online', () => (offlinePack ? boot() : refresh().then(sync).then(renderDrafts)).catch(error => say(error.message)))
 addEventListener('offline', () => {

@@ -1,14 +1,13 @@
-# Requirement status
+# ERT Backlog Audit
 
-| Requirement | Current evidence |
-|---|---|
-| ERT-01 | Deterministic signed token exchange and scope cases pass. Live staging registration and contractor sign-in pending. |
-| ERT-02 | Source baseline plus current SharePoint join counts and exact crosswalk contract documented. |
-| ERT-03 | Synthetic API and selected Graph read projection with strict fleet/rotation reconciliation implemented. Runtime SharePoint consent pending. |
-| ERT-04 | Synthetic job and owner actions implemented |
-| ERT-05 | Synthetic intake, notes, offline multi-session batch, semantic duplicate prevention, CSV and document metadata. Attachment, roster and workbook parity open. |
-| ERT-06 | Owner queue plus scoped machine summary contract and denial tests. Separate Command Center consumer remains disabled. |
-| ERT-07 | Pending hosted identity, device tests, independent review and owner gate |
-| ERT-08 | Synthetic owner asset editing, inspection, movement and history. Camera scan and SharePoint parity remain open. |
-| ERT-09 | Integration contracts and protection documented. Verified live parity open |
-| ERT-10 | Synthetic approved summary scope. Customer portal and public links held |
+The [owner scope correction](https://github.com/effnZACK/ert-operations/issues/3#issuecomment-7629097722) governs this register. Published Power Apps version 17 supplies the parity evidence in [the screen reconciliation](parity.md). Keep new work tied to both the owner instruction and the observed behavior when the change is a parity item.
+
+| Priority | Approved work and evidence | Open verification or decision |
+| --- | --- | --- |
+| 1 | 2027 Crew A and B scheduling. [Owner's roster and date rules](https://github.com/effnZACK/ert-operations/issues/3#issuecomment-7603934508) and [Crew B prerequisite](https://github.com/effnZACK/ert-operations/issues/3#issuecomment-7603943492). Published `scrAvailableBoats` and `scrAdminBoatEdit` establish the legacy reference. | Repeat the exact candidate's signed acceptance. Production publishing remains a separate decision. |
+| 2 | Pending and completed training, structured history and annual PDF. [Scheduling and training scope](https://github.com/effnZACK/ert-operations/issues/3). Published `scrTrainingDetail` and `scrTrainingHistory` establish the start, finish and history workflow. | Verify original attendance workbook and document workflows against their sources. Keep production archive delivery disabled pending signed narrow-folder verification and release approval. |
+| 3 | Offline instructor work and duplicate prevention under the [approved scheduling workflow](https://github.com/effnZACK/ert-operations/issues/3). The completion prerequisite also applies on reconnect. | Practice has automated mobile and API coverage. Signed hosted and physical-device acceptance remain open. |
+| 4 | Instructor equipment reporting and parity with existing inventory workflows under the [scope correction](https://github.com/effnZACK/ert-operations/issues/3#issuecomment-7629097722). Published `scrInventoryHome`, `scrItem`, `scrMove` and `scrHistory` establish lookup, updates, inspection and movement history. | Verify barcode workflow on the intended devices and reconcile safe SharePoint movement recovery before proposing a write path. Confirm actual dispatch and repair handoffs before expanding service automation. |
+| 5 | Selected SharePoint reads, Entra boundaries and owner Command Center integration. [Owner oversight and grants](https://github.com/effnZACK/ert-operations/issues/2). | Reverify current hosted boundary and signed owner handoff. Instructor rollout and DNS require separate approval. |
+| Held | Expense submissions, reviews, receipts, QuickBooks and payment additions. The monthly contractor process remains in place. `ERT-SCOPE-001` supersedes `ERT-EXP-001` and narrows `ERT-05`. | A new owner instruction is required to consider any expense feature. Existing data and approved integrations remain in place. |
+| Future | Public instructor login link and customer portal architecture. | Live route, identity provisioning and DNS are separate release decisions. |

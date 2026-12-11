@@ -6,6 +6,8 @@ Keep the baseline requirement records append-only and attest status separately a
 
 ## Completion and oversight
 
+Trace every proposed change to an owner-approved requirement and, for parity work, to evidence of the published workflow. Latest owner corrections take precedence over older ledger entries. Treat assistant proposals as discovery. Keep the current scope and dispositions in `docs/status.md`.
+
 On continuation, read the linked GitHub issue, requirements and PR discussion first. Complete independently executable work as one coherent acceptance batch. Record routine progress, exact commits, test outputs and unresolved requirements in GitHub. Keep owner involvement for genuinely blocked decisions or a consolidated verified candidate. If interrupted, checkpoint the exact next action and remaining evidence before handing off. Production release and permission changes retain their separately stated approvals.
 
 Use the shared CSS controls, toolbars and action groups. Check actual desktop and mobile browser geometry and review representative screenshots before declaring a visual change complete. Use title case for named sections and the exact label Vessel Jobs.

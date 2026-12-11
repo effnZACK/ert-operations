@@ -77,11 +77,12 @@ try {
   const retries = await Promise.all([1,2].map(() => call('/api/v1/commands',{cookie,data:entry}).then(response => response.json())))
   assert.deepEqual(retries.map(x=>x.replayed).sort(),[false,true])
   assert.equal((await call('/api/v1/commands',{cookie,data:event('equipment',{description:'Training monitor issue',barcode:'000101'},3)})).status,200)
-  assert.equal((await call('/api/v1/commands',{cookie,data:event('expense',{cents:2499,date:'2026-12-10',description:'Mileage review'},4)})).status,200)
-  assert.equal((await call('/api/v1/commands',{cookie,data:event('document',{title:'Instructor notes'},5)})).status,200)
-  assert.equal((await call('/api/v1/commands',{cookie,data:event('complete',{confirmed:true},6)})).status,200)
+  assert.equal((await call('/api/v1/commands',{cookie,data:event('expense',{cents:2499,date:'2026-12-10',description:'Retired command'},4)})).status,403)
+  assert.equal((await call('/api/v1/commands',{cookie,data:event('document',{title:'Instructor notes'},4)})).status,200)
+  assert.equal((await call('/api/v1/commands',{cookie,data:event('complete',{confirmed:true},5)})).status,200)
   const queue = await (await call('/api/v1/owner/queue',{cookie:owner})).json()
-  assert.deepEqual({equipment:queue.equipment, expenses:queue.expenses},{equipment:1,expenses:1})
+  assert.equal(queue.equipment,1)
+  assert.equal(Object.hasOwn(queue,'expenses'),false)
   const reportsPath = '/api/v1/owner/equipment-reports'
   assert.equal((await call(reportsPath,{cookie})).status,403)
   assert.equal((await call(reportsPath,{bearer:bridgeKey})).status,401)
@@ -100,31 +101,14 @@ try {
   assert.deepEqual(reviewed.decisions.map(row=>row.status),['in_service','resolved'])
   const ownJob = await (await call('/api/v1/jobs/job-101/details',{cookie})).json()
   assert.deepEqual(ownJob.equipment,[{description:'Training monitor issue',status:'resolved',barcode:'000101'}])
-  assert.equal(ownJob.version,7)
+  assert.equal(ownJob.version,6)
+  assert.equal(Object.hasOwn(ownJob,'expenses'),false)
   assert.equal((await (await call('/api/v1/owner/queue',{cookie:owner})).json()).equipment,0)
   const inventory = await (await call('/api/v1/owner/equipment',{cookie:owner})).json()
   assert.equal(inventory.assets[0].version,1)
-  const expensesPath = '/api/v1/owner/expenses'
-  assert.equal((await call(expensesPath,{cookie})).status,403)
-  assert.equal((await call(expensesPath,{cookie:customer})).status,403)
-  assert.equal((await call(expensesPath,{bearer:bridgeKey})).status,401)
-  const expense = (await (await call(expensesPath,{cookie:owner})).json())[0]
-  assert.equal(expense.cents,2499)
-  assert.equal(expense.instructor,'Morgan Reed')
-  const expenseDecision = {jobId:expense.jobId,reportNumber:expense.reportNumber,version:expense.version,
-    operationId:randomUUID(),action:'approve',note:'Approved fixture mileage'}
-  assert.equal((await call(expensesPath,{cookie:other,data:expenseDecision})).status,403)
-  assert.equal((await call(expensesPath,{cookie:owner,data:{...expenseDecision,note:''}})).status,422)
-  const expensesApproved = await Promise.all([expenseDecision,expenseDecision].map(data=>
-    call(expensesPath,{cookie:owner,data}).then(response=>response.json())))
-  assert.deepEqual(expensesApproved.map(reply=>reply.replayed).sort(),[false,true])
-  assert.equal((await call(expensesPath,{cookie:owner,data:{...expenseDecision,action:'decline',version:1,operationId:randomUUID()}})).status,409)
-  const expenseAudit = (await (await call(expensesPath,{cookie:owner})).json())[0]
-  assert.deepEqual(expenseAudit.decisions,[{status:'approved',note:'Approved fixture mileage',on:'2026-12-10',by:'demo-owner'}])
-  const instructorExpense = await (await call('/api/v1/jobs/job-101/details',{cookie})).json()
-  assert.deepEqual(instructorExpense.expenses,[{description:'Mileage review',status:'approved',cents:2499,date:'2026-12-10'}])
-  assert.equal(instructorExpense.version,7)
-  assert.equal((await (await call('/api/v1/owner/queue',{cookie:owner})).json()).expenses,0)
+  const retired = '/api/v1/owner/expenses'
+  assert.equal((await call(retired,{cookie:owner})).status,404)
+  assert.equal((await call(retired,{cookie:owner,data:{}})).status,404)
   const csv = await (await call('/api/v1/jobs/job-101/training-log',{cookie})).text()
   assert.match(csv, /"Northstar","A Crew","CPR","2026-12-10","4"/)
   assert.equal((await call('/auth/logout',{cookie,data:{}})).status,200)
@@ -208,7 +192,7 @@ try {
   assert.deepEqual(planAfterSave.publicationReview,info.publicationReview)
   assert.equal(planAfterSave.writable,false)
   assert.equal((await fetch(readOnlyAddress+'/api/v1/owner/equipment-reports',{headers:{cookie:owner}})).status,403)
-  assert.equal((await fetch(readOnlyAddress+'/api/v1/owner/expenses',{headers:{cookie:owner}})).status,403)
+  assert.equal((await fetch(readOnlyAddress+'/api/v1/owner/expenses',{headers:{cookie:owner}})).status,404)
   const practice = '/api/practice/v1'
   const as = (path,cookie,role,data) => fetch(readOnlyAddress+practice+path,{
     method:data === undefined ? 'GET' : 'POST',
@@ -252,14 +236,10 @@ try {
   assert.equal((await as(servicePath,secondDevice,demoOwner,closeReport)).status,200)
   const syncedJob = await (await as('/jobs/annual-vessel-1-2027-A/details',owner,demoInstructor)).json()
   assert.deepEqual(syncedJob.equipment,[{description:'Fixture service request without a barcode',status:'resolved'}])
-  assert.equal((await aWork('expense',4,{description:'Fixture toll',cents:470,date:'2026-12-31'})).status,200)
-  const expensePath = '/owner/expenses'
-  const travel = (await (await as(expensePath,secondDevice,demoOwner)).json())[0]
-  const reviewTravel = {jobId:travel.jobId,reportNumber:travel.reportNumber,version:travel.version,
-    action:'decline',note:'Duplicate fictional expense',operationId:randomUUID()}
-  assert.equal((await as(expensePath,secondDevice,demoOwner,reviewTravel)).status,200)
-  const confirmedTravel = (await (await as('/jobs/annual-vessel-1-2027-A/details',owner,demoInstructor)).json()).expenses
-  assert.deepEqual(confirmedTravel,[{description:'Fixture toll',status:'declined',cents:470,date:'2026-12-31'}])
+  assert.equal((await aWork('expense',4,{description:'Retired command',cents:470,date:'2026-12-31'})).status,403)
+  assert.equal((await as('/owner/expenses',secondDevice,demoOwner)).status,404)
+  assert.equal((await as('/owner/expenses',secondDevice,demoOwner,{})).status,404)
+  assert.equal(Object.hasOwn(syncedJob,'expenses'),false)
   const persisted = await (await as(ownerSchedule,secondDevice,demoOwner)).json()
   assert.equal(persisted.cycles.find(row=>row.cohort === 'B').startsOn,agreed.startsOn)
   const notices = await (await as('/scheduling/notices',secondDevice,demoInstructor)).json()

@@ -84,4 +84,11 @@ const expenseRequirement = readFileSync(new URL('../docs/expense-review-requirem
 assert.equal(createHash('sha256').update(expenseRequirement).digest('hex'), '4a976aa226bd480b0d96828a8b22016b2b4a532477aabe1aa99f1d6c96c97622')
 const expenseRow = JSON.parse(expenseRequirement.toString())
 assert.ok(known.has(expenseRow.extends) && !known.has(expenseRow.id))
-console.log('Expense review requirement verified.')
+known.add(expenseRow.id)
+
+const scopeCorrection = readFileSync(new URL('../docs/scope-correction-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(scopeCorrection).digest('hex'), '1dd2936be2f8b864ed9bec1f60f91511456f63870d6f7dda0c3bfe8c1d63968c')
+const scopeRow = JSON.parse(scopeCorrection.toString())
+assert.ok(known.has(scopeRow.extends) && !known.has(scopeRow.id))
+assert.deepEqual(scopeRow.supersedes,[expenseRow.id])
+console.log('Owner scope correction and retired requirement history verified.')

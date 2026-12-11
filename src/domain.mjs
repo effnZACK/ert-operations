@@ -44,7 +44,7 @@ export function visible(actor, job, today, jobs = []) {
 
 const statuses = new Set(['available', 'assigned', 'in_progress', 'completed'])
 const actions = {
-  instructor: new Set(['claim', 'start', 'attendance', 'attendance_batch', 'training_update', 'training_notes', 'equipment', 'expense', 'document', 'complete', 'mark_pending']),
+  instructor: new Set(['claim', 'start', 'attendance', 'attendance_batch', 'training_update', 'training_notes', 'equipment', 'document', 'complete', 'mark_pending']),
   owner: new Set(['assign', 'schedule', 'release', 'reopen'])
 }
 
@@ -107,15 +107,6 @@ function attendanceRows(job, data, action, actor) {
     known.add(identity)
     return clean
   })
-}
-
-export function expenseReviewChange(expense, action, note, today, actor) {
-  if (actor.role !== 'owner') throw new Fault(403,'Owner access required')
-  if (!['approve','decline'].includes(action)) throw new Fault(422,'Choose an expense decision')
-  if (expense.status !== 'owner_review') throw new Fault(409,'This expense has already been reviewed')
-  const status = action === 'approve' ? 'approved' : 'declined'
-  return {...expense,status,version:(expense.version ?? 0)+1,
-    decisions:[{status,note:text(note,'Decision note',700),on:today,by:actor.id}]}
 }
 
 export function transition(job, actor, action, data, today, findActor) {
@@ -194,18 +185,6 @@ export function transition(job, actor, action, data, today, findActor) {
         reportedBy:actor.id, reportedOn:today}
       if (data.barcode) issue.barcode = text(data.barcode, 'Equipment barcode', 50)
       job.equipment.push(issue)
-      break
-    }
-    case 'expense': {
-      requireStatus(job, 'assigned', 'in_progress', 'completed')
-      const date = calendarDate(data.date)
-      if (date > today) throw new Fault(422,'Use an expense date on or before today')
-      job.expenses.push({
-        cents: integer(data.cents, 'Amount in cents', 1, 1000000),
-        date,
-        description: text(data.description, 'Expense description', 300),
-        status: 'owner_review', submittedOn:today, submittedBy:actor.id
-      })
       break
     }
     case 'document':
