@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {reconcilePortalInventory,scopedPortalInventory} from '../src/portal-inventory.mjs'
 import {groupedIntake} from '../src/grouped-intake.mjs'
+import {applyPortalRequestReview} from '../src/portal-request-review.mjs'
+import {checkPortalSampleAssignment} from '../src/portal-preview.mjs'
 
 test('inventory preserves individual SharePoint rows, flags gaps, and scopes projections', ()=>{
   const record = (id,fields)=>({id,fields})
@@ -53,4 +55,27 @@ test('grouped request retains one legacy-compatible index row and exact replacem
   const changed = groupedIntake({...input,lines:[input.lines[0],{...input.lines[1],note:'Other reason'}]})
   assert.equal(changed.groupKey,group.groupKey)
   assert.notEqual(changed.fingerprint,group.fingerprint)
+})
+
+test('owner review rechecks assignment before dispatch and records each original return once', ()=>{
+  const asset = (number,revision)=>({kind:'replacement',sourceId:'north-meter-'+number,quantity:1,
+    asset:{identifier:'DEMO-GM-00'+number,equipmentType:'Gas Detection',assignmentRevision:revision,vesselId:'northstar'}})
+  const record = {groupKey:'fixture',result:{reference:'SAMPLE',destination:'Northstar',vesselId:'northstar',
+    fleetId:'GRN',lines:[asset(2,1),asset(3,1)]}}
+  const at = '2026-12-11T12:00:00Z'
+  const command = (action,version,serial,fields={})=>({id:'fixture',version,action,
+    operationId:'11111111-1111-4111-8111-11111111111'+serial,...fields})
+  const approve = applyPortalRequestReview([record],command('approve',0,0),at,checkPortalSampleAssignment)
+  const stale = [{...approve.records[0],result:{...record.result,lines:[asset(2,0),asset(3,1)]}}]
+  const dispatch = command('dispatch',1,1)
+  assert.throws(()=>applyPortalRequestReview(stale,dispatch,at,checkPortalSampleAssignment),{status:412})
+  const dispatched = applyPortalRequestReview(approve.records,dispatch,at,checkPortalSampleAssignment)
+  const single = applyPortalRequestReview(dispatched.records,command('return',2,2,
+    {sourceId:'north-meter-2',lineId:'fixture:1'}),at,checkPortalSampleAssignment)
+  assert.equal(single.result.status,'partially_returned')
+  const all = applyPortalRequestReview(single.records,command('return',3,3,
+    {sourceId:'north-meter-3',lineId:'fixture:2'}),at,checkPortalSampleAssignment)
+  assert.equal(all.result.status,'returned')
+  assert.deepEqual(all.result.events.filter(event=>event.action === 'return').map(event=>event.sourceId),
+    ['north-meter-2','north-meter-3'])
 })

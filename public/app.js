@@ -395,7 +395,7 @@ function showPanel(id) {
   $('resources-tab').setAttribute('aria-current',resourceView ? 'page' : 'false')
   $('instructor-jobs-tab').setAttribute('aria-current',resourceView ? 'false' : 'page')
   $('schedule-notices').hidden = resourceView || $('schedule-notices').childElementCount < 2
-  for (const panel of ['job-workspace','equipment-panel','annual-panel','portal-panel','resources-panel']) $(panel).hidden = panel !== id
+  for (const panel of ['job-workspace','equipment-panel','annual-panel','portal-panel','resources-panel','equipment-requests-panel']) $(panel).hidden = panel !== id
 }
 
 function choice(title, options, value) {
@@ -1029,6 +1029,60 @@ async function openResources() {
   }
 }
 
+const requestReviewPath = '/api/v1/owner/practice-equipment-requests'
+const requestReviewStatuses = {
+  received:'Awaiting Approval',approved:'Approved',dispatched:'Dispatched',
+  partially_returned:'Partially Returned',returned:'Returned',completed:'Completed',legacy:'Earlier Practice Receipt'
+}
+
+async function openEquipmentRequests() {
+  const {requests} = await get(requestReviewPath)
+  const panel = $('equipment-requests-panel')
+  panel.replaceChildren(node('h2','Equipment Requests'),
+    node('p','Practice Data · Approval, Dispatch and Returns'))
+  showPanel('equipment-requests-panel')
+  if (!requests.length) panel.append(node('p','No practice requests have been submitted.'))
+  for (const request of requests) {
+    const card = node('article')
+    card.className = 'portal-vessel'
+    const status = node('span',requestReviewStatuses[request.status])
+    status.className = 'badge'
+    card.append(node('h3',request.destination + ' · ' + request.reference),status)
+    const apply = (title,action,line) => button(title,async ()=>{
+      try {
+        await get(requestReviewPath,{id:request.id,version:request.version,operationId:crypto.randomUUID(), action,
+          lineId:line?.lineId,sourceId:line?.sourceId})
+        say('')
+        await openEquipmentRequests()
+      } catch (error) {
+        if (error.status === 409 || !error.status) await openEquipmentRequests()
+        throw error
+      }
+    })
+    const list = node('ul')
+    list.className = 'portal-basket'
+    for (const line of request.lines) {
+      const row = node('li')
+      row.append(node('strong',line.quantity + ' × ' + line.title))
+      const detail = [line.asset ? line.asset.identifier ?? line.sourceId : null,line.unit,
+        line.charge === 'no_charge' ? 'No Charge' : null,line.note].filter(Boolean)
+      if (detail.length) row.append(node('p',detail.join(' · ')))
+      if (line.asset && request.events.some(event=>event.action === 'return' && event.lineId === line.lineId)) {
+        row.append(node('span','Original Asset Returned'))
+      } else if (line.asset && ['dispatched','partially_returned'].includes(request.status)) {
+        const control = apply('Record Practice Return','return',line)
+        control.setAttribute('aria-label','Record practice return for '+(line.asset.identifier ?? line.sourceId))
+        row.append(control)
+      }
+      list.append(row)
+    }
+    card.append(list)
+    if (request.status === 'received') card.append(apply('Approve Practice Request','approve'))
+    if (request.status === 'approved') card.append(apply('Record Practice Dispatch','dispatch'))
+    panel.append(card)
+  }
+}
+
 const previewRoles = [
   {id:'demo-fleet-grn',name:'Fleet Manager · GRN'},{id:'demo-fleet-asc',name:'Fleet Manager · ASC'},
   {id:'demo-vessel-northstar',name:'Vessel · Northstar'},{id:'demo-vessel-lake',name:'Vessel · Lake Meridian'}
@@ -1341,8 +1395,10 @@ async function boot() {
   config = await get('/api/v1/config')
   $('demo').hidden = config.mode !== 'synthetic'
   $('microsoft').hidden = config.mode !== 'sharepoint_readonly'
-  const schedulingLink = new URLSearchParams(location.search).get('view') === 'annual-scheduling'
-  const returnView = schedulingLink ? 'annual-scheduling' : practiceRole ? 'scheduling-practice' : null
+  const requestedView = new URLSearchParams(location.search).get('view')
+  const schedulingLink = requestedView === 'annual-scheduling'
+  const equipmentRequestsLink = Boolean(practiceRole && requestedView === 'equipment-requests')
+  const returnView = equipmentRequestsLink ? 'equipment-requests-practice' : schedulingLink ? 'annual-scheduling' : practiceRole ? 'scheduling-practice' : null
   $('microsoft').href = '/auth/microsoft' + (returnView ? '?view='+returnView : '')
   $('key-label').hidden = config.local
   if (config.local) {
@@ -1396,6 +1452,7 @@ async function boot() {
     practiceControls.append(button('Open Scheduling Practice',()=>{location.href = '/?practice=1'}))
   }
   $('equipment-tab').hidden = config.mode !== 'synthetic'
+  $('equipment-requests-tab').hidden = actor.role !== 'owner' || !(config.practice || config.local && config.mode === 'synthetic')
   if (actor.role === 'fleet_manager' || actor.role === 'vessel') {
     $('login').hidden = true
     $('workspace').hidden = false
@@ -1430,6 +1487,7 @@ async function boot() {
   await sync()
   await renderDrafts()
   if (schedulingLink && actor.role === 'owner') await annualSchedule()
+  if (equipmentRequestsLink && config.practice && actor.role === 'owner') await openEquipmentRequests()
 }
 
 $('demo').addEventListener('submit', async event => {
@@ -1467,6 +1525,7 @@ $('fleet-filter').addEventListener('change', () => renderJobs().catch(error => s
 $('vessel-search').addEventListener('input', () => renderJobs().catch(error => say(error.message)))
 $('annual-tab').addEventListener('click', () => annualSchedule().catch(error => say(error.message)))
 $('equipment-tab').addEventListener('click', () => equipmentInventory().catch(error => say(error.message)))
+$('equipment-requests-tab').addEventListener('click', () => openEquipmentRequests().catch(error => say(error.message)))
 addEventListener('online', () => {
   if (offlinePack) {
     boot().catch(error=>say(error.message))

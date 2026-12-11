@@ -151,7 +151,8 @@ async function microsoftSession(role,view) {
   const result = await fetch(readOnlyAddress+'/auth/callback?code='+role+'&state=fixture',{headers:{cookie},redirect:'manual'})
   assert.equal(result.status,303)
   assert.equal(result.headers.get('location'),view === 'annual-scheduling' ? '/?view=annual-scheduling' :
-    view === 'scheduling-practice' ? '/?practice=1' : '/')
+    view === 'scheduling-practice' ? '/?practice=1' :
+    view === 'equipment-requests-practice' ? '/?practice=1&view=equipment-requests' : '/')
   return result.headers.get('set-cookie').split(';')[0]
 }
 
@@ -272,7 +273,7 @@ try {
   assert.equal((await as('/owner/expenses',secondDevice,demoOwner,{})).status,404)
   assert.equal(Object.hasOwn(syncedJob,'expenses'),false)
   const portal = '/portal-preview'
-  const freshOwner = await microsoftSession('owner','scheduling-practice')
+  const freshOwner = await microsoftSession('owner','equipment-requests-practice')
   assert.equal((await as(portal,'','demo-fleet-grn')).status,401)
   assert.equal((await as(portal,instructor,'demo-fleet-grn')).status,403)
   assert.equal((await as(portal,freshOwner,'demo-instructor')).status,404)
@@ -333,6 +334,35 @@ try {
 
   const retained = JSON.parse(await draftBlob.request(fixtureBlob,{method:'GET',redirect:'error'}).then(response=>response.text()))
   assert.equal(retained.portalRequests.length,1)
+  const queuePath = '/owner/practice-equipment-requests'
+  const review = (data,session=owner,role=demoOwner)=>as(queuePath,session,role,data)
+  assert.equal((await review(undefined,'')).status,401)
+  assert.equal((await review(undefined,instructor)).status,403)
+  assert.equal((await review(undefined,owner,'demo-vessel-northstar')).status,404)
+  assert.equal((await review(undefined,owner,demoInstructor)).status,404)
+  assert.equal((await fetch(readOnlyAddress+'/api/v1'+queuePath,{headers:{cookie:owner}})).status,404)
+  const received = (await (await review()).json()).requests[0]
+  const action = (action,version,fields={})=>({id:received.id,version,operationId:randomUUID(),action,...fields})
+  assert.equal(received.status,'received')
+  assert.equal((await review(action('dispatch',0))).status,409)
+  const approval = action('approve',0)
+  const approved = await Promise.all([owner,secondDevice].map(async cookie=>(await (await review(approval,cookie)).json())))
+  assert.deepEqual(approved.map(row=>row.replayed).sort(),[false,true])
+  assert.ok(approved.every(row=>row.status === 'approved'))
+  assert.equal((await review(action('dispatch',0))).status,409)
+  assert.equal((await (await review(action('dispatch',1))).json()).status,'dispatched')
+  const lineId = received.lines[1].lineId
+  assert.equal((await review(action('return',2,{lineId,sourceId:'north-meter-1'}))).status,422)
+  const arrival = action('return',2,{lineId,sourceId:'north-meter-2'})
+  const returned = await (await review(arrival)).json()
+  assert.equal(returned.status,'returned')
+  assert.equal(returned.events[2].sourceId,'north-meter-2')
+  assert.equal((await (await review(arrival,secondDevice)).json()).replayed,true)
+  assert.equal((await review(action('return',3,{lineId,sourceId:'north-meter-2'}))).status,409)
+  const [recorded] = (await (await review(undefined,secondDevice)).json()).requests
+  assert.deepEqual(recorded.lines,received.lines)
+  assert.deepEqual((await (await as(portal,secondDevice,'demo-vessel-northstar')).json()).vessels[0].items,northAssets)
+
   const persisted = await (await as(ownerSchedule,secondDevice,demoOwner)).json()
   assert.equal(persisted.cycles.find(row=>row.cohort === 'B').startsOn,agreed.startsOn)
   const notices = await (await as('/scheduling/notices',secondDevice,demoInstructor)).json()

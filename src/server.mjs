@@ -7,7 +7,8 @@ import {Fault, publicJob, visible, crewAComplete, applicableCrews, applicableJob
 import {configuredCredential} from './entra-client.mjs'
 import {createEntra, newToken} from './entra.mjs'
 import {instructorResources} from './instructor-resources.mjs'
-import {portalActors,portalPreview,submitPortalSample} from './portal-preview.mjs'
+import {portalActors,portalPreview,submitPortalSample,checkPortalSampleAssignment} from './portal-preview.mjs'
+import {portalRequestQueue,applyPortalRequestReview} from './portal-request-review.mjs'
 import {categories, locations} from './equipment.mjs'
 import {createArchiveDelivery} from './archive-delivery.mjs'
 import {annualPdf} from './archive.mjs'
@@ -143,7 +144,8 @@ export function createServer({mode, origin, demoKey, local = false, database = '
         const token = newToken()
         const view = url.searchParams.get('view')
         const returnTo = view === 'annual-scheduling' ? '/?view=annual-scheduling' :
-          view === 'scheduling-practice' ? '/?practice=1' : '/'
+          view === 'scheduling-practice' ? '/?practice=1' :
+          view === 'equipment-requests-practice' ? '/?practice=1&view=equipment-requests' : '/'
         bounded(flows, token, {...transaction,returnTo}, 300000)
         res.writeHead(302, {Location: authorizeUrl, 'Set-Cookie': cookie.set(token, 300)})
         return res.end()
@@ -221,6 +223,21 @@ export function createServer({mode, origin, demoKey, local = false, database = '
             localPortalRequests = records
             return send(res,200,result)
           }
+        }
+        throw new Fault(404,'Operation unavailable')
+      }
+      if (path === '/api/v1/owner/practice-equipment-requests') {
+        if (!(practice || local && db) || actor.role !== 'owner') throw new Fault(404,'Operation unavailable')
+        if (req.method === 'GET') return send(res,200,portalRequestQueue(practice ?
+          await rotationDrafts.readPortalSamples(signed.planningProfile) : localPortalRequests))
+        if (req.method === 'POST') {
+          const input = await body(req)
+          const at = clock().toISOString()
+          const apply = records=>applyPortalRequestReview(records,input,at,checkPortalSampleAssignment)
+          if (practice) return send(res,200,await rotationDrafts.submitPortalSample(signed.planningProfile,apply))
+          const {records,result} = apply(localPortalRequests)
+          localPortalRequests = records
+          return send(res,200,result)
         }
         throw new Fault(404,'Operation unavailable')
       }

@@ -115,3 +115,13 @@ export function submitPortalSample(actor,input,previous,year,today) {
   const result = {reference:'SAMPLE-' + operationId.slice(0,8).toUpperCase(),destination:vessel.name,vesselId,fleetId:preview.fleetId,lines,sample:true,replayed:false}
   return {records:[...previous,{actorId:actor.id,operationId,fingerprint:group.fingerprint,groupKey:group.groupKey,result}],result}
 }
+
+export function checkPortalSampleAssignment(request) {
+  const {vesselId,fleetId,lines} = request.result
+  const vessel = roster.find(row=>row.vesselId === vesselId && row.fleetId === fleetId)
+  if (!vessel || lines.some(line=>line.kind === 'replacement' && !vessel.items.some(asset=>
+    asset.id === line.sourceId && asset.revision === line.asset?.assignmentRevision &&
+    asset.identifier === line.asset?.identifier && asset.type === line.asset?.equipmentType))) {
+    throw new Fault(412,'Equipment assignment changed. Review the original vessel and asset before dispatch.')
+  }
+}

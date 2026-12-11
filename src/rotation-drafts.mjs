@@ -84,6 +84,9 @@ export function createRotationDraftStore(rawUrl, request = fetch) {
   }
 
   return {
+    async readPortalSamples(profile) {
+      return (await open(profile)).state.portalRequests ?? []
+    },
     async submitPortalSample(profile,submit) {
       for (let attempt = 0; attempt < 4; attempt++) {
         const {state,etag} = await open(profile)

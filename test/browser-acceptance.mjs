@@ -354,6 +354,17 @@ try {
   await vesselPreview.getByRole('button',{name:'Resources',exact:true}).click()
   await vesselPreview.getByText('Vessel guides will appear here after their source and access are verified.').waitFor()
   assert.equal(await vesselPreview.getByText('Harbor Light',{exact:true}).count(),0)
+  await owner.getByRole('button',{name:'Equipment Requests',exact:true}).click()
+  await owner.getByText('Awaiting Approval',{exact:true}).waitFor()
+  assert.equal(await owner.getByRole('button',{name:'Record Practice Dispatch'}).count(),0)
+  await owner.getByRole('button',{name:'Approve Practice Request'}).click()
+  await owner.getByRole('button',{name:'Record Practice Dispatch'}).click()
+  await owner.getByRole('button',{name:'Record practice return for DEMO-GM-002'}).click()
+  await owner.getByText('Original Asset Returned',{exact:true}).waitFor()
+  await owner.getByText('DEMO-GM-002 · each · Sample display fault',{exact:true}).waitFor()
+  await geometry(owner)
+  await capture(owner,'18-owner-equipment-request-return')
+
   const planning = await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
   let profile = 'fixture-owner-a'
   let shared = false
