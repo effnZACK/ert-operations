@@ -34,7 +34,7 @@ export function cycleFlags(cycle, today) {
 export function annualJob(vessel,year,cohort) {
   return {...vessel,id:'annual-' + vessel.vesselId + '-' + year + '-' + cohort,year,crew:cohort + ' Crew',
     status:'available',annualCycle:true,instructorId:null,startsOn:null,endsOn:null,released:false,
-    claimable:cohort === 'A',version:0,attendance:[],equipment:[],expenses:[],documents:[]}
+    claimable:cohort === 'A',version:0,attendance:[],equipment:[],documents:[]}
 }
 
 export function seasonJobs(vessels,jobs,year,synthetic) {

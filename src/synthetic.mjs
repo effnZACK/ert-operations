@@ -22,7 +22,7 @@ export function syntheticRoster(jobs) {
 function seed() {
   const defaults = {
     crew: 'A Crew', year: 2026, startsOn: null, endsOn: null, claimable: false, released: false,
-    version: 1, attendance: [], equipment: [], expenses: [], documents: [],
+    version: 1, attendance: [], equipment: [], documents: [],
     customerId: 'north-customer', fleetId: 'demo-north'
   }
   return [

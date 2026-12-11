@@ -15,4 +15,4 @@ The authenticated SharePoint reader uses explicit training and equipment site an
 
 The existing connector authenticated for the read-only data check. This does not establish that the new Render service can obtain a scoped token or that contractors can sign in to it. The new Graph client, scoped test registration and exact redirect need tenant-side verification. Do not substitute the observed connector credential, use a production n8n credential, or mutate live lists for this check.
 
-Power Apps remains the live writer. The new PWA adapter exposes reads only. Exact attendee workbook fields, document libraries/file ACLs, approved n8n/QuickBooks delivery, and SharePoint write recovery remain gate items. See [parity](parity.md).
+Power Apps remains the live writer. The new PWA adapter exposes reads only. Exact attendee workbook fields, document libraries/file ACLs, approved n8n training and equipment handoffs, and SharePoint write recovery remain gate items. See [parity](parity.md).
