@@ -42,6 +42,4 @@ Practice requests preserve a pending basket's operation ID across reloads in its
 
 ### Instructor Resources
 
-Signed instructors can open the training materials library, guide, training plan, blank training log and class times in SharePoint. The GRN class offering is listed for instructors with GRN scope. SharePoint applies the instructor’s existing Microsoft access to each link. Practice gives sample labels. The view requires a connection and the links are excluded from offline storage.
-
-SharePoint metadata confirms all six destinations. Automated role, fleet and mobile checks use controlled sign-in fixtures. End-to-end document opening under an existing instructor identity remains part of signed acceptance.
+Signed instructors see an online directory of verified SharePoint links, including nested class materials, videos, the guide, training plan, blank log and class times. The GRN offering requires GRN scope. SharePoint applies the instructor’s existing access on each link. Practice shows labels and the offline package excludes the links. See the [source reconciliation](portal-source-reconciliation.md) for counts, withheld entries, inventory and open signed tests.

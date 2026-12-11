@@ -998,21 +998,27 @@ async function openResources() {
       const group = node('section')
       group.className = 'resource-group'
       group.append(node('h2',category))
-      const list = node('ul')
-      for (const row of rows) {
-        const item = node('li')
-        const format = node('span',row.format)
-        format.className = 'badge'
-        if (row.url) {
-          const link = node('a',row.title)
-          link.href = row.url
-          link.target = '_blank'
-          link.rel = 'noopener noreferrer'
-          item.append(link,format)
-        } else item.append(node('span',row.title),format)
-        list.append(item)
+      for (const [section,entries] of Map.groupBy(rows,row=>row.section)) {
+        const list = node('ul')
+        for (const row of entries) {
+          const item = node('li')
+          const format = node('span',row.format)
+          format.className = 'badge'
+          if (row.url) {
+            const link = node('a',row.title)
+            link.href = row.url
+            link.target = '_blank'
+            link.rel = 'noopener noreferrer'
+            item.append(link,format)
+          } else item.append(node('span',row.title),format)
+          list.append(item)
+        }
+        if (section) {
+          const details = node('details')
+          details.append(node('summary',section),list)
+          group.append(details)
+        } else group.append(list)
       }
-      group.append(list)
       groups.append(group)
     }
     panel.append(groups)
@@ -1098,8 +1104,7 @@ async function openPortalPreview() {
   let saved
   try { saved = JSON.parse(sessionStorage.getItem(basketKey)) } catch {}
   let destination = preview.vessels.find(vessel=>vessel.id === saved?.destinationId)
-  const catalog = new Map((destination?.items ?? []).flatMap(item=>[item,...(item.contents ?? [])])
-    .map(item=>[item.id,item]))
+  const catalog = new Map([...(destination?.items ?? []),...(destination?.kitContents ?? [])].map(item=>[item.id,item]))
   let basket = destination && Array.isArray(saved?.lines)
     ? saved.lines.map(line=>({...line,item:catalog.get(line.sourceId)})) : []
   let operationId = basket.length ? saved?.operationId : undefined
@@ -1131,7 +1136,7 @@ async function openPortalPreview() {
     for (const [index,line] of basket.entries()) {
       const row = node('li')
       row.append(node('strong',line.quantity + ' × ' + line.title),
-        node('p',[line.unit,line.charge === 'no_charge' ? 'No Charge' : null,line.note].filter(Boolean).join(' · ')))
+        node('p',[line.identifier,line.unit,line.charge === 'no_charge' ? 'No Charge' : null,line.note].filter(Boolean).join(' · ')))
       if (!review) {
         const actions = node('div')
         actions.className = 'actions'
@@ -1158,7 +1163,7 @@ async function openPortalPreview() {
         showBasket(true)
         try {
           const result = await get('/api/v1/portal-preview/requests',{operationId,vesselId:destination.id,
-            lines:basket.map(({sourceId,quantity,note,title})=>({sourceId,quantity,note,title}))})
+            lines:basket.map(({sourceId,assignmentRevision,quantity,note,title})=>({sourceId,assignmentRevision,quantity,note,title}))})
           lastReceipt = {reference:result.reference,destination:result.destination,lineCount:result.lines.length}
           basket = []
           operationId = undefined
@@ -1166,7 +1171,7 @@ async function openPortalPreview() {
           say('')
           showReceipt()
         } catch (error) {
-          if ([404,422].includes(error.status)) {
+          if ([404,412,422].includes(error.status)) {
             operationId = undefined
             rememberBasket()
           }
@@ -1190,6 +1195,9 @@ async function openPortalPreview() {
   }
 
   function requestPreview(vessel,item,index) {
+    if (index !== undefined && !item && basket[index]?.sourceId) {
+      throw new Error('This saved item is no longer in the vessel inventory. Remove it and choose an item from the current list.')
+    }
     if (operationId) return showBasket(true)
     if (destination && destination.id !== vessel.id) {
       say('Finish or clear the basket for '+destination.name+' before adding items for '+vessel.name+'.')
@@ -1202,7 +1210,7 @@ async function openPortalPreview() {
     title.tabIndex = -1
     const fields = [
       field('Item','input','item',{required:true,value:existing?.title ?? item?.title ?? '',readOnly:Boolean(item),maxLength:100}),
-      field('Quantity','input','quantity',{type:'number',min:1,max:replacement ? 1 : 100,required:true,value:existing?.quantity ?? 1}),
+      field('Quantity','input','quantity',{type:'number',min:1,max:replacement ? 1 : 100,required:true,readOnly:Boolean(replacement),value:existing?.quantity ?? 1}),
       field(replacement ? 'Replacement Reason' : 'Notes','textarea','note',{required:Boolean(replacement),maxLength:400,value:existing?.note ?? ''})
     ]
     const editor = form('Request Details',fields,data=>{
@@ -1210,8 +1218,8 @@ async function openPortalPreview() {
       if (typeof duplicate === 'number' && duplicate !== -1 && duplicate !== index) throw new Error('Edit the existing basket line for this item.')
       if (index === undefined && basket.length >= 12) throw new Error('Review one request with up to 12 lines.')
       destination = vessel
-      const line = {item,sourceId:item?.id,title:data.item.trim(),quantity:Number(data.quantity),
-        unit:item?.unit ?? 'each',charge:item?.charge,note:data.note.trim()}
+      const line = {item,sourceId:item?.id,assignmentRevision:item?.revision,identifier:item?.identifier,
+        title:data.item.trim(),quantity:Number(data.quantity),unit:item?.unit ?? 'each',charge:item?.charge,note:data.note.trim()}
       if (index === undefined) basket.push(line)
       else basket[index] = line
       rememberBasket()
@@ -1219,7 +1227,8 @@ async function openPortalPreview() {
     },{reset:false})
     editor.open = true
     editor.querySelector('button').textContent = index === undefined ? 'Add to Basket' : 'Save Line'
-    requestPanel.replaceChildren(title,node('p','Destination: '+vessel.name),editor,
+    requestPanel.replaceChildren(title,node('p','Destination: '+vessel.name),
+      ...(replacement ? [node('p',item.identifier ?? 'Asset identifier unavailable')] : []),editor,
       button('Close Request',()=>{requestPanel.hidden = true; heading.focus()}))
     requestPanel.hidden = false
     title.focus()
@@ -1233,37 +1242,46 @@ async function openPortalPreview() {
       group.className = 'portal-vessel'
       const vesselHeading = node('h3',vessel.name)
       group.append(vesselHeading)
-      for (const [type,items] of Map.groupBy(vessel.items,item=>item.type)) {
-        group.append(node('h4',type))
+      for (const [type,items] of Map.groupBy(vessel.items,item=>item.type ?? 'Unclassified Equipment')) {
+        const category = node('section')
+        const heading = node('h4',type)
+        const ready = items.filter(item=>item.status === 'Ready').length
+        const unknown = items.filter(item=>!item.status).length
+        const summary = node('p',unknown ? ready + ' Ready · ' + unknown + ' Status Unknown' :
+          ready + ' of ' + items.length + ' Ready')
+        summary.className = 'portal-readiness'
+        category.append(heading,summary)
         const rows = node('ul')
         rows.className = 'portal-items'
         for (const item of items) {
           const line = node('li')
           const itemLabel = node('div')
-          const status = node('span',item.ready + ' of ' + item.count + ' ready')
-          status.className = item.ready === item.count ? 'badge available' : 'badge future'
-          itemLabel.append(node('strong',item.title),status)
-          const request = button('Replace',()=>requestPreview(vessel,item))
-          request.setAttribute('aria-label','Request replacement for ' + item.title + ' on ' + vessel.name)
+          const status = node('span',item.status ?? 'Status Unknown')
+          status.className = item.status === 'Ready' ? 'badge available' : 'badge future'
+          const identifier = item.identifier ?? 'Asset Identifier Unavailable'
+          const identity = node('span',identifier)
+          identity.className = 'portal-asset-identifier'
+          itemLabel.append(node('strong',item.title ?? 'Equipment Name Unavailable'),identity,status)
+          const request = button('Request Replacement',()=>requestPreview(vessel,item))
+          request.setAttribute('aria-label','Request replacement for ' + item.title + ' · ' + (item.identifier ?? item.id))
           line.append(itemLabel,request)
           rows.append(line)
-          if (item.contents?.length) {
-            const entry = node('li')
-            entry.className = 'portal-kit'
-            const details = node('details')
-            details.append(node('summary','First Aid Kit Contents · Sample'))
-            for (const product of item.contents) {
-              const actions = node('div')
-              actions.className = 'actions'
-              actions.append(node('strong',product.title),node('span',product.charge === 'no_charge' ? 'No Charge' : 'Billable'),
-                button('Add '+product.title,()=>requestPreview(vessel,product)))
-              details.append(actions)
-            }
-            entry.append(details)
-            rows.append(entry)
-          }
         }
-        group.append(rows)
+        category.append(rows)
+        if (type === 'First Aid' && vessel.kitContents?.length) {
+          const details = node('details')
+          details.className = 'portal-kit'
+          details.append(node('summary','First Aid Kit Contents · Sample'))
+          for (const product of vessel.kitContents) {
+            const actions = node('div')
+            actions.className = 'actions'
+            actions.append(node('strong',product.title),node('span',product.charge === 'no_charge' ? 'No Charge' : 'Billable'),
+              button('Add '+product.title,()=>requestPreview(vessel,product)))
+            details.append(actions)
+          }
+          category.append(details)
+        }
+        group.append(category)
       }
       const general = button('Request an Item',()=>requestPreview(vessel))
       general.setAttribute('aria-label','Request an item for ' + vessel.name)

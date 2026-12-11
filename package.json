@@ -6,7 +6,7 @@
   "engines": {"node": "24.x"},
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test test/domain.test.mjs",
+    "test": "node --test test/*.test.mjs",
     "verify": "node test/blackbox.mjs",
     "check:register": "node src/register.mjs"
   }

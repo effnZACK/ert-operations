@@ -168,7 +168,7 @@ main { padding-top: 1.15rem; }
 .portal-picker { width: min(100%,28rem); }
 .portal-options { margin-bottom: 0; }
 @media (max-width: 435px) {
-  .portal-items li button { max-width: 7.5rem; }
+  .portal-items li button { max-width: 8rem; font-size: .9rem; overflow-wrap: normal; }
   .product { font-size: .88rem; }
 }
 .portal-items .portal-kit { display: block; }
@@ -186,3 +186,9 @@ main { padding-top: 1.15rem; }
 .resource-group li + li { border-top: 1px solid var(--line); }
 .resource-group a { display: flex; align-items: center; min-height: var(--control); }
 .resource-group .badge { flex: 0 0 auto; }
+
+.portal-readiness { margin: 0 0 .35rem; font-size: .85rem; }
+.portal-asset-identifier { display: block; font-size: .83rem; overflow-wrap: anywhere; }
+.portal-items li { padding-block: .3rem; }
+.portal-items li + li { border-top: 1px solid var(--line); }
+.resource-group details { margin-top: .55rem; border-top: 1px solid var(--line); }

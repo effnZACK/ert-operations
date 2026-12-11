@@ -20,4 +20,4 @@ Published version 17 is the baseline. The assessment indexes 2,675 formula-value
 
 Outside Canvas, reconcile instructor materials and distribution, attendance/Excel log, crew privacy, vessel captain coordination, customer approval, report delivery, equipment requests/dispatch/repair, existing approved n8n responsibilities before raising a parity or cutover claim. A CSV count summary is a pilot output. The original workbook's attendee fields, tabs and formatting require their own tests.
 
-Contractors submit travel expenses monthly through the existing process. The owner excluded expense submission, receipts, approval and accounting or payment integration from the Instructor PWA. See [approved scope and evidence](status.md).
+Contractors use the existing monthly process until the separately approved monthly reimbursement workflow is reconciled. Per-vessel expense submission remains excluded. The existing template and policy must be verified before adding reimbursement fields or rates. See [approved scope and evidence](status.md).

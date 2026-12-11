@@ -129,3 +129,10 @@ assert.equal(createHash('sha256').update(resourceRequirement).digest('hex'), '85
 const resourceRow = JSON.parse(resourceRequirement.toString())
 assert.ok(known.has(resourceRow.extends) && !known.has(resourceRow.id))
 console.log('Instructor SharePoint resources requirement verified.')
+
+known.add(resourceRow.id)
+const individualAssetRequirement = readFileSync(new URL('../docs/portal-individual-assets-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(individualAssetRequirement).digest('hex'), '94ef9681cd923d95a68c7c88d818ec41c52b94b402c6849af6b17b48dc6dfa48')
+const individualAssetRow = JSON.parse(individualAssetRequirement.toString())
+assert.ok(known.has(individualAssetRow.extends) && !known.has(individualAssetRow.id))
+console.log('Individual vessel asset and source reconciliation requirement verified.')

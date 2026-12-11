@@ -214,6 +214,9 @@ try {
   assert.equal(liveReferences.sample,false)
   assert.ok(liveReferences.resources.every(entry=>new URL(entry.url).hostname === 'ertrainers.sharepoint.com'))
   assert.ok(liveReferences.resources.some(entry=>entry.title === 'Blank Training Log'))
+  assert.ok(liveReferences.resources.some(entry=>entry.title === 'Cable Grab' && entry.section === 'Equipment / Cargo Hold Videos'))
+  assert.equal(liveReferences.resources.length,43)
+  assert.equal(liveReferences.resources.some(entry=>entry.title === 'CS Answer Key'),false)
   assert.equal(liveReferences.resources.some(entry=>entry.title === 'GRN Class Offering'),false)
   assert.equal(liveReferences.resources.some(entry=>entry.title === 'Vessel Contacts'),false)
   const grnInstructor = await microsoftSession('grn','scheduling-practice')
@@ -288,18 +291,30 @@ try {
   assert.deepEqual(vesselPortal.vessels.map(row=>row.name),['Northstar'])
   assert.equal(Object.hasOwn(vesselPortal.vessels[0],'collectors'),false)
   assert.equal(Object.hasOwn(vesselPortal,'progress'),false)
+  const northAssets = vesselPortal.vessels[0].items
+  assert.deepEqual(northAssets.filter(item=>item.type === 'Gas Detection').map(item=>item.identifier),
+    ['DEMO-GM-001','DEMO-GM-002','DEMO-GM-003'])
+  assert.deepEqual([...new Set(northAssets.map(item=>item.type))],
+    ['Gas Detection','SCBA','Calibration Equipment','First Aid','Rescue Equipment'])
+  assert.deepEqual(grn.vessels[0].items,northAssets)
+  assert.equal(northAssets.find(item=>item.type === 'Rescue Equipment').status,null)
+
   assert.equal((await as(portal+'?vessel=harbor-light',owner,'demo-vessel-northstar')).status,404)
   assert.equal((await as(portal+'?vessel=northstar&item=harbor-kit',owner,'demo-vessel-northstar')).status,404)
   const basket = {vesselId:'northstar',operationId:randomUUID(),lines:[
-    {sourceId:'north-bandage',quantity:2},{sourceId:'north-meter',quantity:1,note:'Sample monitor fault'}
+    {sourceId:'north-bandage',quantity:2},{sourceId:'north-meter-2',assignmentRevision:1,quantity:1,note:'Sample monitor fault'}
   ]}
   const submitBasket = (options,session=owner,role='demo-vessel-northstar')=>
     as('/portal-preview/requests',session,role,options)
   assert.equal((await submitBasket(basket,instructor)).status,403)
   assert.equal((await submitBasket({...basket,vesselId:'harbor-light'})).status,404)
   assert.equal((await submitBasket({...basket,lines:[{sourceId:'harbor-kit',quantity:1}]})).status,404)
-  assert.equal((await submitBasket({...basket,lines:[{sourceId:'north-meter',quantity:2,note:'Sample'}]})).status,422)
+  assert.equal((await submitBasket({...basket,lines:[{sourceId:'north-meter-2',assignmentRevision:1,quantity:2,note:'Sample'}]})).status,422)
   assert.equal((await submitBasket({...basket,lines:[{sourceId:'north-bandage',quantity:0}]})).status,422)
+  assert.equal((await submitBasket({...basket,lines:[{...basket.lines[1],assignmentRevision:0}]})).status,412)
+  assert.equal((await submitBasket({...basket,lines:[basket.lines[1],basket.lines[1]]})).status,422)
+  assert.equal((await submitBasket(basket,owner,'demo-fleet-asc')).status,404)
+
   const commits = await Promise.all([owner,secondDevice].map(async cookie=>{
     const response = await submitBasket(basket,cookie)
     assert.equal(response.status,200)
@@ -310,6 +325,12 @@ try {
   assert.deepEqual(commits[0].lines.map(row=>[row.kind,row.charge,row.quantity,row.unit]),
     [['consumable','no_charge',2,'sample pack'],['replacement',undefined,1,'each']])
   assert.equal((await submitBasket({...basket,lines:[{sourceId:'north-bandage',quantity:3}]})).status,409)
+  assert.deepEqual(commits[0].lines[1].asset,{identifier:'DEMO-GM-002',equipmentType:'Gas Detection',
+    assignmentRevision:1,vesselId:'northstar'})
+  assert.equal(commits[0].lines[1].sourceId,'north-meter-2')
+  assert.equal((await submitBasket({...basket,operationId:randomUUID()},owner,'demo-fleet-grn')).status,422)
+  assert.deepEqual((await (await as(portal,secondDevice,'demo-vessel-northstar')).json()).vessels[0].items,northAssets)
+
   const retained = JSON.parse(await draftBlob.request(fixtureBlob,{method:'GET',redirect:'error'}).then(response=>response.text()))
   assert.equal(retained.portalRequests.length,1)
   const persisted = await (await as(ownerSchedule,secondDevice,demoOwner)).json()
