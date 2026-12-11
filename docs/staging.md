@@ -29,3 +29,7 @@ Run the fixture suite before enabling. In the hosted test, use two owner session
 ## Equipment service practice
 
 Equipment shows instructor reports to the practice owner. A matching barcode links the report to the existing practice asset at submission, including leading zeros. The report keeps the original barcode. The owner can start service or resolve a report with a dated note. The instructor sees the report status on the original vessel job. Reports, service decisions and retry receipts use the existing isolated practice store. Review updates the report without changing its training version or the asset's location, inspection or inventory record. The practice route cannot write to SharePoint or trigger repair and dispatch providers.
+
+## Expense review practice
+
+Expenses shows the owner the original job, submitted amount, date and purpose. The owner records one approval for reimbursement or decline with a dated note. Instructors see only their own expense status while they retain access to the job. Legacy practice expenses without a recorded submitting identity remain available to the owner. Review decisions update only the expense and preserve the training job version. Practice creates no payment or QuickBooks entry. Receipt attachments, a verified live expense source and approved accounting handoff remain release gates.

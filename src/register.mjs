@@ -78,3 +78,10 @@ assert.equal(createHash('sha256').update(serviceRequirement).digest('hex'), '2b7
 const serviceRow = JSON.parse(serviceRequirement.toString())
 assert.ok(known.has(serviceRow.extends) && !known.has(serviceRow.id))
 console.log('Equipment service report requirement verified.')
+
+known.add(serviceRow.id)
+const expenseRequirement = readFileSync(new URL('../docs/expense-review-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(expenseRequirement).digest('hex'), '4a976aa226bd480b0d96828a8b22016b2b4a532477aabe1aa99f1d6c96c97622')
+const expenseRow = JSON.parse(expenseRequirement.toString())
+assert.ok(known.has(expenseRow.extends) && !known.has(expenseRow.id))
+console.log('Expense review requirement verified.')

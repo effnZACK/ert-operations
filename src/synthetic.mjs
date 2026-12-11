@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
-import { allow, Fault, transition } from './domain.mjs'
+import { allow, Fault, transition, expenseReviewChange } from './domain.mjs'
 import { annualStore, seasonJobs } from './annual.mjs'
 import { equipmentStore, equipmentReportChange } from './equipment.mjs'
 
@@ -102,6 +102,30 @@ export function syntheticStore(path, snapshot) {
       throw error
     }
   }
+  const receipts = db.prepare('SELECT * FROM receipts WHERE actor = ? AND operation = ?')
+  const acknowledge = db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)')
+  function review(actor, request, today, {kind, collection, label, change}) {
+    if (actor.role !== 'owner') throw new Fault(403,'Owner access required')
+    const {jobId,reportNumber,version,action,note,operationId} = request
+    const fingerprint = hash({kind,jobId,reportNumber,version,action,note})
+    return transact(() => {
+      const row = read.get(jobId)
+      const job = row && JSON.parse(row.record)
+      const report = job?.[collection]?.[reportNumber-1]
+      if (!report) throw new Fault(404,label + ' unavailable')
+      const receipt = receipts.get(actor.id,operationId)
+      if (receipt) {
+        if (receipt.fingerprint !== fingerprint) throw new Fault(409,'Operation ID already used')
+        return {jobId,reportNumber,version:receipt.version,replayed:true}
+      }
+      if ((report.version ?? 0) !== version) throw new Fault(409,label + ' changed. Review the current status before retrying.')
+      const updated = change(report,action,note,today,actor)
+      job[collection][reportNumber-1] = updated
+      upsert(job)
+      acknowledge.run(actor.id,operationId,fingerprint,jobId,updated.version)
+      return {jobId,reportNumber,version:updated.version,replayed:false}
+    })
+  }
   return {
     list, annual,
     snapshot:() => Object.fromEntries(tables.map(table => [table,
@@ -119,26 +143,20 @@ export function syntheticStore(path, snapshot) {
         (b.reportedOn ?? '').localeCompare(a.reportedOn ?? ''))
     },
     reviewEquipment(actor, request, today) {
+      return review(actor,request,today,{kind:'equipment-review',collection:'equipment',
+        label:'Equipment report',change:equipmentReportChange})
+    },
+    expenseReports(actor) {
       if (actor.role !== 'owner') throw new Fault(403,'Owner access required')
-      const {jobId,reportNumber,version,action,note,operationId} = request
-      const fingerprint = hash({kind:'equipment-review',jobId,reportNumber,version,action,note})
-      return transact(() => {
-        const row = read.get(jobId)
-        const job = row && JSON.parse(row.record)
-        const report = job?.equipment?.[reportNumber-1]
-        if (!report) throw new Fault(404,'Equipment report unavailable')
-        const receipt = db.prepare('SELECT * FROM receipts WHERE actor = ? AND operation = ?').get(actor.id,operationId)
-        if (receipt) {
-          if (receipt.fingerprint !== fingerprint) throw new Fault(409,'Operation ID already used')
-          return {jobId,reportNumber,version:receipt.version,replayed:true}
-        }
-        if ((report.version ?? 0) !== version) throw new Fault(409,'Report changed. Review the current status before retrying.')
-        const updated = equipmentReportChange(report,action,note,today,actor)
-        job.equipment[reportNumber-1] = updated
-        upsert(job)
-        db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)').run(actor.id,operationId,fingerprint,jobId,updated.version)
-        return {jobId,reportNumber,version:updated.version,replayed:false}
-      })
+      return list().flatMap(job=>(job.expenses ?? []).map((expense,index)=>({
+        ...expense,jobId:job.id,vessel:job.vessel,crew:job.crew,
+        instructor:actors[expense.submittedBy]?.name,
+        reportNumber:index+1,version:expense.version ?? 0
+      }))).sort((a,b)=>Number(b.status === 'owner_review')-Number(a.status === 'owner_review') || b.date.localeCompare(a.date))
+    },
+    reviewExpense(actor, request, today) {
+      return review(actor,request,today,{kind:'expense-review',collection:'expenses',
+        label:'Expense',change:expenseReviewChange})
     },
     command(actor, request, today, planningYear = Number(today.slice(0,4))) {
       const {jobId, action, data, version, operationId} = request
@@ -151,7 +169,7 @@ export function syntheticStore(path, snapshot) {
         if (!job) throw new Fault(404, 'Job unavailable')
         // Scope must still be valid, including when replaying an acknowledged operation.
         allow(actor, job, action, today, jobs)
-        const receipt = db.prepare('SELECT * FROM receipts WHERE actor = ? AND operation = ?').get(actor.id, operationId)
+        const receipt = receipts.get(actor.id,operationId)
         if (receipt) {
           if (receipt.fingerprint !== fingerprint) throw new Fault(409, 'Operation ID already used')
           return {jobId: receipt.job, version: receipt.version, replayed: true}
@@ -176,7 +194,7 @@ export function syntheticStore(path, snapshot) {
         if (priorStatus !== 'completed' && job.status === 'completed') annual.recordCompletion(job,actor.id,today)
         delete job.rosterOnly
         upsert(job)
-        db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)').run(actor.id, operationId, fingerprint, jobId, job.version)
+        acknowledge.run(actor.id,operationId,fingerprint,jobId,job.version)
         return {jobId, version: job.version, replayed: false}
       })
     }
