@@ -1,0 +1,25 @@
+name: Development Register
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize]
+permissions: {}
+jobs:
+  requirement-reference:
+    name: Verify Requirement References
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the declared requirements
+        env:
+          PULL_REQUEST_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          approved = set(["ERT-PORTAL","ERT-SCHEDULE","ERT-INTAKE","ERT-REGISTER"])
+          lines = re.findall(r"^Requirements:[ \t]*(.+)$", os.environ.get("PULL_REQUEST_BODY", ""), re.MULTILINE)
+          if len(lines) != 1:
+              raise SystemExit("Add one Requirements: line with IDs from the shared register.")
+          selected = re.split(r"[ ,]+", lines[0].strip())
+          if not selected or len(set(selected)) != len(selected) or set(selected) - approved:
+              raise SystemExit("Use distinct requirement IDs for this repository.")
+          print("Requirement references verified for this PR.")
+          PY
