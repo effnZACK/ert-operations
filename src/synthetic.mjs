@@ -134,8 +134,9 @@ export function syntheticStore(path, snapshot) {
         if (job.annualCycle && ['assign','schedule','reopen'].includes(action)) {
           throw new Fault(409, 'Use the annual schedule or a reviewed history correction')
         }
+        const priorStatus = job.status
         transition(job, actor, action, data, today, id => actors[id])
-        if (action === 'complete') annual.recordCompletion(job,actor.id,today)
+        if (priorStatus !== 'completed' && job.status === 'completed') annual.recordCompletion(job,actor.id,today)
         delete job.rosterOnly
         upsert(job)
         db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)').run(actor.id, operationId, fingerprint, jobId, job.version)

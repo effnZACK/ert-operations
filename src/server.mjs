@@ -196,7 +196,7 @@ export function createServer({mode, origin, demoKey, local = false, database = '
       }
       if (req.method === 'GET' && path === '/api/v1/me') return send(res,200,{
         id:actor.id,name:actor.name || (actor.role === 'owner' ? 'ERT owner' : 'Instructor'),role:actor.role,
-        practiceAvailable:canPractice,trainingToday:practice ? today : undefined
+        practiceAvailable:canPractice,trainingToday:db || practice ? today : undefined
       })
       if (practice && req.method === 'GET') {
         practiceDb = syntheticStore(':memory:',await rotationDrafts.readPractice(signed.planningProfile))

@@ -65,3 +65,9 @@ for (const row of sequenceRows) {
   known.add(row.id)
 }
 console.log('2027 crew sequence requirements verified.')
+
+const offlineRequirement = readFileSync(new URL('../docs/2027-offline-training-requirement.ndjson', import.meta.url))
+assert.equal(createHash('sha256').update(offlineRequirement).digest('hex'), 'aa114c473a7e3ad614cfa8d6a1dd20eb16e95f8aff068a4a83ece7441781a49b')
+const offlineRow = JSON.parse(offlineRequirement.toString())
+assert.ok(known.has(offlineRow.extends) && !known.has(offlineRow.id))
+console.log('2027 offline training outcome requirement verified.')

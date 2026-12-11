@@ -44,7 +44,7 @@ export function visible(actor, job, today, jobs = []) {
 
 const statuses = new Set(['available', 'assigned', 'in_progress', 'completed'])
 const actions = {
-  instructor: new Set(['claim', 'start', 'attendance', 'attendance_batch', 'training_notes', 'equipment', 'expense', 'document', 'complete', 'mark_pending']),
+  instructor: new Set(['claim', 'start', 'attendance', 'attendance_batch', 'training_update', 'training_notes', 'equipment', 'expense', 'document', 'complete', 'mark_pending']),
   owner: new Set(['assign', 'schedule', 'release', 'reopen'])
 }
 
@@ -141,6 +141,7 @@ export function transition(job, actor, action, data, today, findActor) {
       requireStatus(job, 'assigned')
       if (!inWindow(job, today)) throw new Fault(409, 'The training window is closed')
       job.status = 'in_progress'
+      job.trainingStartedOn = today
       job.markedPending = false
       break
     case 'attendance':
@@ -148,6 +149,32 @@ export function transition(job, actor, action, data, today, findActor) {
       requireStatus(job, 'in_progress')
       job.attendance.push(...attendanceRows(job, data, action, actor))
       break
+    case 'training_update': {
+      requireStatus(job,'in_progress')
+      if (!job.annualCycle || crewCode(job.crew) !== 'A') throw new Fault(409,'Offline outcomes apply to annual Crew A training')
+      const {outcome,entries,completedOn} = data
+      if (!Array.isArray(entries) || !['pending','complete'].includes(outcome)) {
+        throw new Fault(422,'Choose a training outcome')
+      }
+      const sessions = entries.length ? attendanceRows(job,{entries},'attendance_batch',actor) : []
+      const day = outcome === 'complete' ? calendarDate(completedOn) : today
+      if (sessions.some(session=>!session.sessionDate.startsWith(job.year+'-') || session.sessionDate > day)) {
+        throw new Fault(422,'Use session dates in this season through the training outcome date')
+      }
+      if (outcome === 'complete') {
+        const age = Date.parse(today) - Date.parse(day)
+        if (data.confirmed !== true || !day.startsWith(job.year+'-') || age < 0 || age > 3 * 86400000 ||
+            (job.trainingStartedOn && day < job.trainingStartedOn) ||
+            job.attendance.some(session=>session.sessionDate.startsWith(job.year+'-') && session.sessionDate > day)) {
+          throw new Fault(422,'Confirm a completion date in the current training season and offline window')
+        }
+        job.completedOn = day
+        job.status = 'completed'
+      }
+      job.markedPending = outcome === 'pending'
+      job.attendance.push(...sessions)
+      break
+    }
     case 'training_notes':
       requireStatus(job, 'in_progress')
       job.trainingNotes = text(data.notes, 'Training notes', 1200)

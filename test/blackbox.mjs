@@ -276,6 +276,30 @@ try {
   assert.equal(lazyJob.status,'in_progress')
   assert.equal(lazyJob.instructorId,'demo-instructor')
   assert.equal(lazyJob.startsOn,'2027-01-13')
+  const submitOffline = (cookie,data) => call('/api/v1/commands',cookie,data)
+  const pending = make('training_update',lazyJob.version,{entries:[],outcome:'pending'})
+  assert.equal((await submitOffline(instructor,pending)).status,200)
+  now = new Date('2027-01-15T06:00:00Z')
+  const row = {className:'CPR',sessionDate:'2027-01-13',attendees:7}
+  const finish = {outcome:'complete',confirmed:true,completedOn:'2027-01-13',entries:[row]}
+  const complete = make('training_update',lazyJob.version+1,finish)
+  assert.equal((await submitOffline(outside,complete)).status,404)
+  assert.equal((await submitOffline(instructor,make('training_update',lazyJob.version,finish))).status,409)
+  for (const invalid of [{...finish,entries:[row,row]}, {...finish,completedOn:'2027-01-16'}, {...finish,completedOn:'2026-12-31'}]) {
+    assert.equal((await submitOffline(instructor,make('training_update',lazyJob.version+1,invalid))).ok,false)
+  }
+  const unchanged = await (await call('/api/v1/jobs/'+pendingVessel+'/details',instructor)).json()
+  assert.equal(unchanged.status,'in_progress')
+  assert.equal(unchanged.markedPending,true)
+  assert.deepEqual(unchanged.attendance,[])
+  const replies = await Promise.all([complete,complete].map(async data=>(await submitOffline(instructor,data)).json()))
+  assert.deepEqual(replies.map(reply=>reply.replayed).sort(),[false,true])
+  const archive = await (await call(schedule+'?archive=json',owner)).json()
+  const completion = archive.completions.filter(row=>row.jobId === pendingVessel)
+  assert.equal(completion.length,1)
+  assert.equal(completion[0].completedOn,'2027-01-13')
+  assert.deepEqual(completion[0].attendance.map(row=>row.attendees),[7])
+
   assert.equal((await call('/api/v1/jobs/annual-vessel-1-2027-B/details',outside)).status,404)
   console.log('External HTTP verification passed: 2027 date entry, strict permission checks, proposals and training status.')
 } finally {

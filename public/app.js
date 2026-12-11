@@ -104,9 +104,7 @@ function attendanceForm(job, offline = false) {
 
 const sessionIdentity = row => JSON.stringify([row.className, row.sessionDate, row.slot ?? 1])
 
-async function saveAttendance(job, data) {
-  const session = {className:data.className, attendees:Number(data.attendees), sessionDate:data.sessionDate, slot:Number(data.slot)}
-  const entry = request(job, 'attendance_batch', {entries:[session]})
+async function saveTrainingDraft(job, update, defaultEntry) {
   const key = JSON.stringify([actor.id, job.id, Boolean(config.practice)])
   const expires = Date.now() + 72 * 60 * 60 * 1000
   const prior = await draftsFor(actor.id)
@@ -114,20 +112,50 @@ async function saveAttendance(job, data) {
     throw new Error('Sync the older saved draft for this job first.')
   }
   await updateDraft(key, saved => {
-    if (!saved || saved.expires <= Date.now()) return {key, actorId:actor.id, practice:Boolean(config.practice), entry, expires}
+    if (!saved || saved.expires <= Date.now()) {
+      return {key, actorId:actor.id, practice:Boolean(config.practice), entry:defaultEntry, expires}
+    }
     if (saved.sealed || saved.blocked || saved.entry.version !== job.version) {
       throw new Error('Sync or resolve the pending submission for this job first.')
     }
-    const entries = saved.entry.data.entries
+    return {...saved, entry:update(saved.entry)}
+  })
+}
+
+async function saveAttendance(job, data) {
+  const session = {className:data.className, attendees:Number(data.attendees), sessionDate:data.sessionDate, slot:Number(data.slot)}
+  await saveTrainingDraft(job, entry => {
+    const entries = entry.data.entries
     if (entries.some(row => sessionIdentity(row) === sessionIdentity(session))) {
       throw new Error('That class, date and session number are already in the saved draft.')
     }
     if (entries.length >= 20) throw new Error('Sync these 20 sessions before adding more.')
-    return {...saved, entry:{...saved.entry, data:{entries:[...entries, session]}}}
-  })
+    return {...entry,data:{...entry.data,entries:[...entries,session]}}
+  }, request(job, 'attendance_batch', {entries:[session]}))
   say('Attendance saved on this device.')
   await sync()
   await renderDrafts()
+}
+
+async function saveOfflineOutcome(job, outcome, completedOn) {
+  const data = outcome === 'complete' ? {outcome,completedOn,confirmed:true} : {outcome}
+  await saveTrainingDraft(job, entry => ({...entry,action:'training_update',data:{...data,entries:entry.data.entries}}),
+    request(job,'training_update',{...data,entries:[]}))
+  say(outcome === 'complete' ? 'Completion saved on this device.' : 'Pending status saved on this device.')
+  await sync()
+  await renderDrafts()
+}
+
+function offlineTraining(job) {
+  const controls = [attendanceForm(job,true)]
+  if (job.annualCycle) {
+    controls.push(button('Save pending offline',()=>saveOfflineOutcome(job,'pending')))
+    controls.push(form('Save completion offline',[
+      field('Training completion date','input','completedOn',{type:'date',required:true,value:actor.trainingToday ?? today()}),
+      field('Confirm training is complete','input','confirmed',{type:'checkbox',required:true})
+    ], data=>saveOfflineOutcome(job,'complete',data.completedOn)))
+  }
+  return controls
 }
 
 async function saveSuggestion(slot,version,dates) {
@@ -151,6 +179,7 @@ async function sync() {
     const rows = await draftsFor(actor.id)
     let changed = false
     let proposed = false
+    let outcomeSaved = false
     for (const row of rows) {
       if (Boolean(row.practice) !== Boolean(config.practice)) continue
       const proposal = row.entry.action === 'suggest_crew_b'
@@ -166,6 +195,7 @@ async function sync() {
         if (!current) continue
         await get(proposal ? '/api/v1/scheduling/crew-b-suggestion' : '/api/v1/commands',current.entry)
         proposed ||= proposal
+        outcomeSaved ||= current.entry.action === 'training_update'
         await deleteDraft(row.key, operationId)
         changed = true
       } catch (error) {
@@ -186,7 +216,7 @@ async function sync() {
       }
     }
     if (changed) {
-      say(proposed ? 'Crew B dates submitted for owner approval.' : 'Attendance synchronized.')
+      say(proposed ? 'Crew B dates submitted for owner approval.' : outcomeSaved ? 'Training outcome synchronized.' : 'Attendance synchronized.')
       await refresh()
     }
   } finally { syncing = false }
@@ -212,6 +242,10 @@ async function renderDrafts() {
       line.append(node('li',row.vessel + ' · Crew B · ' + startsOn + ' to ' + endsOn))
     } else for (const session of entries) line.append(node('li', session.className + ' · ' + session.sessionDate +
       ' · Session ' + (session.slot ?? 1) + ' · ' + session.attendees + ' recorded'))
+    if (row.entry.action === 'training_update') {
+      line.append(node('li',row.entry.data.outcome === 'complete'
+        ? 'Completion awaiting sync · ' + row.entry.data.completedOn : 'Pending status awaiting sync'))
+    }
     if (row.blocked) line.append(node('li', row.blocked))
     const discard = button('Discard this draft', async () => {
       if (!confirm('Discard this unsent draft from this device?')) return
@@ -219,9 +253,18 @@ async function renderDrafts() {
       await renderDrafts()
       say('Draft removed from this device.')
     })
-    section.append(line, discard)
+    section.append(line)
+    const actions = node('div')
+    actions.className = 'actions'
+    actions.append(discard)
+    section.append(actions)
   }
-  section.append(button('Sync saved drafts', async () => { await sync(); await renderDrafts() }))
+  const actions = node('div')
+  actions.className = 'actions'
+  const send = button('Sync saved drafts', async () => { await sync(); await renderDrafts() })
+  send.disabled = !navigator.onLine
+  actions.append(send)
+  section.append(actions)
   $('detail').append(section)
 }
 
@@ -625,9 +668,9 @@ async function show(job, slot) {
   if (job.completedOn) region.append(node('p', 'Completed ' + job.completedOn))
   if (config.mode !== 'synthetic' || actor.role === 'customer' ||
       (!offlinePack && job.year !== config.planningYear)) return
-  if (offlinePack) {
+  if (offlinePack || !navigator.onLine) {
     if (job.status === 'in_progress' && job.instructorId === actor.id) {
-      region.append(attendanceForm(job, true))
+      region.append(...offlineTraining(job))
     }
     await renderDrafts()
     return
@@ -717,8 +760,8 @@ async function show(job, slot) {
 async function packJob(job) {
   if (!crewA(job.crew)) return
   const view = {id:job.id, vessel:job.vessel, crew:job.crew, status:job.status, instructorId:actor.id,
-    startsOn:job.startsOn, endsOn:job.endsOn, version:job.version}
-  await localData('readwrite', store => store.put({key:packKey, actorId:actor.id, practice:Boolean(config.practice), job:view,
+    startsOn:job.startsOn, endsOn:job.endsOn, version:job.version, annualCycle:job.annualCycle}
+  await localData('readwrite', store => store.put({key:packKey, actorId:actor.id, practice:Boolean(config.practice), job:view, trainingToday:actor.trainingToday,
     expires:Date.now()+72*60*60*1000}), 'job-packs')
   say('Synthetic job downloaded. You can reopen it offline on this device.')
 }
@@ -731,7 +774,7 @@ async function openPack() {
   }
   offlinePack = true
   config = {mode:'synthetic',practice:Boolean(pack.practice)}
-  actor = {id:pack.actorId, role:'instructor'}
+  actor = {id:pack.actorId, role:'instructor',trainingToday:pack.trainingToday}
   jobs = [pack.job]
   opened = pack.job.id
   $('login').hidden = true
