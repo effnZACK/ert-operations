@@ -1,0 +1,1 @@
+{"id":"ERT-2027-13","extends":"ERT-05","requirement":"In isolated practice, save Crew A pending or completed status with offline attendance. On reconnect, verify instructor scope and record version, apply sessions and outcome atomically, preserve the actual completion date, and acknowledge retries without duplicating training history or exposing Crew B early."}

@@ -1,0 +1,2 @@
+# Confirmed requirement ledgers have checksums over their LF Git bytes.
+docs/*.ndjson text eol=lf
