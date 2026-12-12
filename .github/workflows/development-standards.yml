@@ -1,0 +1,31 @@
+name: ERT development standards
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  standards:
+    name: ERT standards and requirement ledger
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify protected-tree standards and the original requirement hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            node .github/scripts/check-development-standards.mjs ert-operations "$(git rev-parse HEAD^1)"
+          else
+            node .github/scripts/check-development-standards.mjs ert-operations
+          fi
+          node src/register.mjs

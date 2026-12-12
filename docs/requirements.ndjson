@@ -1,0 +1,10 @@
+{"id":"ERT-01","requirement":"Verify Microsoft Entra and effective SharePoint boundaries for both instructors"}
+{"id":"ERT-02","requirement":"Reconcile the version 17 Power Apps behavior and preserve evidence for all 13 screens"}
+{"id":"ERT-03","requirement":"Shared backend, scoped reads and protected staging without duplicating live records"}
+{"id":"ERT-04","requirement":"Instructors can find, claim, schedule and begin scoped vessel work"}
+{"id":"ERT-05","requirement":"Complete training, equipment issue, expense, offline attendance and training documents"}
+{"id":"ERT-06","requirement":"Command Center owner administration through narrowly scoped API"}
+{"id":"ERT-07","requirement":"Pilot validation and independently approved transition"}
+{"id":"ERT-08","requirement":"Equipment owner scanning, catalog, inspection, move and history parity"}
+{"id":"ERT-09","requirement":"Keep approved n8n, QuickBooks, service reports and audit exact"}
+{"id":"ERT-10","requirement":"Customer portal future boundaries and WordPress login path"}

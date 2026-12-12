@@ -1,0 +1,7 @@
+{"id":"ERT-SCH-001","requirement":"Model Crew A and Crew B as annual designations scoped to vessel and training year. Prevent prior-year rotations from scheduling the current season."}
+{"id":"ERT-SCH-002","requirement":"Request and record current rotation dates from the responsible vessel or fleet contact. Flag missing, outdated, or unconfirmed dates."}
+{"id":"ERT-SCH-003","requirement":"Present same-year Crew A availability or completion to guide Crew B scheduling without assigning Crew B dates automatically."}
+{"id":"ERT-SCH-004","requirement":"Support tentative, confirmed, revised and completed schedules. Notify affected instructors when a change is approved."}
+{"id":"ERT-SCH-005","requirement":"Retain historical schedules and structured completion for reporting, billing and training history. Generate an annual PDF for existing SharePoint or OneDrive storage."}
+{"id":"ERT-SCH-006","requirement":"Use the shared ERT authorization and business logic for Command Center scheduling. Reconcile BoatMaster, rotation and completion records without deleting history."}
+{"id":"ERT-SCH-007","requirement":"Verify separate Entra sign-in and workload identities with restricted list reads and signed scope tests. Keep production permissions, Power Apps and DNS operational."}
